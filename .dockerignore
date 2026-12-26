@@ -1,0 +1,40 @@
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Conda and virtual environments
+.conda/
+venv/
+.venv/
+
+# Jupyter notebooks
+.ipynb_checkpoints/
+notebooks/
+
+# Datasets and results
+data/
+results/
+
+# MLflow tracking files
+mlruns/
+mlflow.db
+
+# Git
+.git/
+.gitignore
+
+# IDE settings
+.vscode/
+
+# Python test/cache files
+.pytest_cache/
+.mypy_cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+.env
+.env.*

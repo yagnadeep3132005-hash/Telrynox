@@ -1,0 +1,36 @@
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments
+.venv/
+venv/
+.conda/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# MLflow local tracking
+mlruns/
+mlflow.db
+
+# Raw datasets (keep local; redistribute separately if appropriate)
+data/raw/
+
+# Generated results
+results/
+
+# IDE
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
