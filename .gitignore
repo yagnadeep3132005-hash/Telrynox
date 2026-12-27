@@ -34,3 +34,6 @@ results/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Locally collected infrastructure telemetry
+data/telemetry/

@@ -1,14 +1,73 @@
-# Telrynox — System Architecture
+
+# Telrynox - System Architecture
 
 ## 1. Overview
 
-Telrynox is an AI-powered infrastructure intelligence platform designed to detect abnormal behaviour in infrastructure telemetry.
+Telrynox is a multi-tenant AI-powered infrastructure intelligence platform designed to collect infrastructure telemetry, detect unusual behaviour, and support intelligent incident investigation.
 
-The current implementation contains a machine learning anomaly detection engine, a FastAPI service, PostgreSQL alert storage, MLflow experiment tracking, and Docker-based deployment.
+The current implementation includes:
+
+- Machine learning anomaly detection.
+- A unified telemetry schema.
+- Windows server telemetry collection.
+- Authenticated telemetry ingestion.
+- Customer authentication and multi-tenant data isolation.
+- PostgreSQL storage.
+- Telemetry feature engineering.
+- MLflow experiment tracking.
+- Docker-based application services.
 
 The long-term objective is to support monitoring across websites, servers, applications, containers, Kubernetes clusters, and cloud infrastructure.
 
-## 2. Current Architecture
+## 2. Current System Architecture
+
+The current implementation contains two connected but distinct processing paths.
+
+### 2.1 Telemetry Collection and Processing
+
+```text
+Windows Server
+      |
+      v
+Windows Server Collector
+      |
+      v
+Persistent Batch Storage
+      |
+      v
+Collector API-Key Authentication
+      |
+      v
+Telemetry Batch API
+      |
+      v
+Schema Validation
+      |
+      v
+Customer Ownership Verification
+      |
+      v
+PostgreSQL Telemetry Storage
+      |
+      v
+Customer-Scoped Telemetry Retrieval
+      |
+      v
+Telemetry Quality Checks
+      |
+      v
+Feature Engineering
+```
+
+The collector gathers system measurements and submits telemetry batches to the API.
+
+Pending batches are retained locally for retry when delivery fails.
+
+The API authenticates the collector, validates incoming telemetry, associates records with the collector's registered customer, and stores them in PostgreSQL.
+
+Retrieved telemetry can then be processed by the feature-engineering pipeline.
+
+### 2.2 Machine Learning Prediction Path
 
 ```text
 ServerMachineDataset
@@ -21,38 +80,261 @@ Machine Learning Models
 (Isolation Forest, LOF, One-Class SVM)
         |
         v
-FastAPI Prediction Service
+FastAPI Prediction API
         |
         v
 Anomaly Detection and Scoring
         |
         v
-PostgreSQL Alert Database
+Customer-Scoped Alert Storage
         |
         v
 Alert Retrieval and Statistics API
 ```
 
-## 3. Machine Learning Layer
+This is the existing anomaly prediction workflow.
 
-The current ML engine was developed using the ServerMachineDataset.
+The live telemetry ingestion and feature-engineering pipeline are implemented separately. Automatic production integration of live telemetry with the anomaly detection engine remains future work.
 
-Three anomaly detection algorithms were evaluated:
+## 3. Unified Telemetry Schema
 
-- Isolation Forest
-- Local Outlier Factor (LOF)
-- One-Class SVM
+Telrynox uses a common telemetry structure to represent measurements from different infrastructure sources.
+
+Supported source categories:
+
+- Server
+- Website
+- Container
+- Cloud
+
+The telemetry record contains:
+
+| Field | Description |
+|---|---|
+| timestamp | Time of measurement |
+| source_type | Infrastructure source category |
+| entity_id | Monitored resource identifier |
+| metric_name | Measurement name |
+| metric_value | Finite numerical value |
+| unit | Measurement unit |
+| hostname | Optional host identifier |
+| tags | Additional metadata |
+
+Telemetry is submitted through a batch structure containing:
+
+- Unique batch UUID.
+- Registered collector identifier.
+- One or more telemetry records.
+
+Batches support between 1 and 1,000 records.
+
+Unknown fields, invalid source types, timezone-naive timestamps, and non-finite numerical measurements are rejected.
+
+Customer ownership is derived from the authenticated collector rather than accepted from the telemetry payload.
+
+Detailed schema documentation is available in [Unified Telemetry Schema](telemetry-schema.md).
+
+## 4. Telemetry Collector Layer
+
+### 4.1 Windows Server Collector
+
+The current Windows collector uses Python and psutil to collect:
+
+- CPU utilization.
+- Memory utilization.
+- Disk utilization.
+- Network bytes sent and received.
+- Network upload throughput.
+- Network download throughput.
+
+Network measurements are collected independently for each network interface.
+
+### 4.2 Collector Reliability
+
+The collector includes:
+
+- Persistent local telemetry storage.
+- Pending batch queues.
+- Retry scheduling.
+- Exponential backoff.
+- HTTP Retry-After handling.
+- Dead-letter storage.
+- Batch acknowledgement validation.
+
+Transient delivery failures are retried. Permanent HTTP errors are moved to dead-letter storage.
+
+The current collector sends telemetry to the local development API at:
+
+`http://127.0.0.1:8001/telemetry/batch`
+
+Website, Linux, Docker, Kubernetes, and cloud collectors are planned but not yet implemented.
+
+## 5. API Layer
+
+The backend is implemented using FastAPI.
+
+### 5.1 Public Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/` | API welcome information |
+| GET | `/health` | Health check |
+| POST | `/auth/login` | Customer login |
+
+### 5.2 Customer JWT-Protected Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/auth/me` | Current user profile |
+| POST | `/predict` | Single anomaly prediction |
+| POST | `/predict/batch` | Batch anomaly predictions |
+| GET | `/alerts` | Retrieve customer alerts |
+| GET | `/alerts/stats` | Customer alert statistics |
+| GET | `/telemetry` | Retrieve customer telemetry |
+
+Customer-facing endpoints derive the customer identity from the authenticated user.
+
+### 5.3 Collector-Protected Endpoints
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| POST | `/telemetry` | Single telemetry ingestion |
+| POST | `/telemetry/batch` | Batch telemetry ingestion |
+
+Collectors authenticate using registered API keys.
+
+The batch endpoint verifies that the submitted collector identifier matches the authenticated collector.
+
+### 5.4 Batch Idempotency
+
+The batch ingestion endpoint generates a deterministic payload hash.
+
+When an already processed batch is submitted again:
+
+- The same batch ID and payload return the existing acknowledgement.
+- The same batch ID with different content returns HTTP 409.
+- Duplicate telemetry records are not inserted.
+
+Telemetry records and batch registration are committed within the same database transaction.
+
+## 6. Authentication and Multi-Tenant Security
+
+Telrynox uses customer-based data isolation.
+
+### 6.1 Customer Authentication
+
+Customer users authenticate using:
+
+- Customer ID.
+- Email address.
+- Password.
+
+Passwords are hashed using Argon2.
+
+Successful authentication returns a signed JWT access token.
+
+Current token configuration:
+
+- Signing algorithm: HS256.
+- Token expiration: 30 minutes.
+- Signing secret: `TELRYNOX_JWT_SECRET`.
+
+The current user is verified against the database when accessing protected endpoints.
+
+### 6.2 Collector Authentication
+
+Infrastructure collectors authenticate using registered API keys.
+
+Collector API keys are stored as SHA-256 hashes in the database.
+
+Only active, registered collectors can submit telemetry.
+
+### 6.3 Tenant Isolation
+
+Customer ownership is enforced across telemetry and anomaly alerts.
+
+The database stores customer ownership for telemetry records and collector registrations.
+
+A composite foreign key ensures that a telemetry record cannot reference a collector belonging to another customer.
+
+Customer-facing retrieval operations filter data by the authenticated user's customer ID.
+
+This prevents one customer from retrieving another customer's telemetry or anomaly alerts through the implemented customer-facing endpoints.
+
+## 7. Database Layer
+
+PostgreSQL is the persistent storage layer.
+
+SQLAlchemy provides database models and query operations.
+
+Alembic manages database schema migrations.
+
+### 7.1 Main Database Tables
+
+| Table | Purpose |
+|---|---|
+| customers | Customer or tenant records |
+| users | Customer user accounts |
+| collectors | Registered infrastructure collectors |
+| telemetry_metrics | Stored infrastructure measurements |
+| telemetry_batches | Processed batch registry |
+| anomaly_alerts | Stored anomaly prediction results |
+
+### 7.2 Database Integrity
+
+The database implements:
+
+- Customer ownership relationships.
+- Collector registration constraints.
+- Composite collector/customer ownership enforcement.
+- Unique customer and user relationships.
+- Batch uniqueness per collector.
+- Telemetry-to-collector foreign-key relationships.
+
+Historical telemetry records without a collector identifier remain supported for backward compatibility.
+
+## 8. Feature Engineering Layer
+
+The telemetry feature-engineering pipeline transforms raw telemetry into structured numerical features.
+
+Current capabilities include:
+
+- Timestamp normalization.
+- Telemetry quality checks.
+- Duplicate observation detection.
+- Metric aggregation.
+- Network interface aggregation.
+- Time-series session identification.
+- Rolling mean and maximum calculations.
+- Rolling standard deviation.
+- CPU and memory change calculations.
+- CPU spike indicators.
+- Memory growth indicators.
+
+Raw telemetry and engineered features are maintained as separate processing stages.
+
+The integration script retrieves customer-scoped telemetry from the API and applies the feature-engineering pipeline.
+
+Automatic continuous production feature processing is not yet implemented.
+
+## 9. Machine Learning Layer
+
+The initial anomaly detection engine was developed using the ServerMachineDataset.
+
+Three algorithms were evaluated:
+
+- Isolation Forest.
+- Local Outlier Factor.
+- One-Class SVM.
 
 Isolation Forest was selected as the champion model.
 
-Its selected parameters are:
+### Champion Configuration
 
-- n_estimators: 300
-- max_samples: 0.8
+- `n_estimators`: 300
+- `max_samples`: 0.8
 
-The model uses a decision threshold to classify observations as normal or anomalous.
-
-### Champion Model — Holdout Evaluation
+### Holdout Evaluation
 
 | Metric | Result |
 |---|---:|
@@ -64,101 +346,117 @@ The model uses a decision threshold to classify observations as normal or anomal
 
 The model prioritises anomaly detection recall. Its relatively low precision indicates that false-positive alerts remain an important area for improvement.
 
-## 4. API Layer
+The existing prediction service is exposed through the FastAPI prediction endpoints.
 
-The backend is implemented using FastAPI.
+## 10. Experiment Tracking
 
-Current endpoints:
+MLflow is used to track:
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| GET | / | API information |
-| GET | /health | Health check |
-| POST | /predict | Single prediction |
-| POST | /predict/batch | Batch predictions |
-| GET | /alerts | Retrieve alerts |
-| GET | /alerts/stats | Alert statistics |
+- Model experiments.
+- Model parameters.
+- Evaluation metrics.
+- Model artifacts.
+- Model comparison and selection.
 
-The prediction service loads the trained Isolation Forest model and processes incoming feature observations.
+Local MLflow tracking data is maintained separately and excluded from Git version control.
 
-Predictions and anomaly information are stored in PostgreSQL.
+Trained model artifacts are managed using Git LFS.
 
-## 5. Database Layer
+## 11. Containerisation and Deployment
 
-PostgreSQL is used to persist anomaly alerts.
+Docker packages the FastAPI application and its Python dependencies.
 
-The current anomaly alert records contain:
+Docker Compose manages:
 
-- Alert ID
-- Prediction
-- Anomaly classification
-- Anomaly score
-- Decision threshold
-- Message
-- Creation timestamp
+- Telrynox API.
+- PostgreSQL database.
 
-The database layer uses SQLAlchemy for database interaction.
-
-## 6. Experiment Tracking
-
-MLflow is used to track model experiments, parameters, metrics, and model artifacts.
-
-The experiments include the three evaluated anomaly detection algorithms.
-
-Local MLflow tracking data is maintained separately and is excluded from Git version control.
-
-## 7. Containerisation
-
-Docker is used to package the FastAPI application and its dependencies.
-
-Docker Compose manages the current application services:
-
-- Telrynox API
-- PostgreSQL database
-
-The database uses a persistent Docker volume.
+The PostgreSQL database uses a persistent Docker volume.
 
 Environment-specific configuration is supplied through environment variables.
 
-## 8. Security and Configuration
+Alembic and the migration scripts are included in the Docker image. The API container uses the Docker service hostname `database` to connect to PostgreSQL. The current database migration state has been verified at `e25e6d92fd67`.
+
+## 12. Project Structure
+
+```text
+Telrynox/
+├── data/
+│   └── processed/
+├── docs/
+│   ├── architecture.md
+│   └── telemetry-schema.md
+├── migrations/
+│   ├── versions/
+│   └── env.py
+├── models/
+├── notebooks/
+├── scripts/
+│   ├── check_tenant_users.py
+│   ├── create_admin.py
+│   ├── create_test_tenant_user.py
+│   ├── register_collector.py
+│   └── verify_collector_data.py
+├── src/
+│   ├── api/
+│   ├── auth/
+│   ├── database/
+│   ├── evaluation/
+│   └── telemetry/
+├── tests/
+├── .dockerignore
+├── .env.example
+├── .gitignore
+├── .gitattributes
+├── alembic.ini
+├── Dockerfile
+├── compose.yaml
+├── requirements.txt
+└── README.md
+```
+
+## 13. Security and Configuration
 
 - Actual environment credentials are stored in a local `.env` file.
 - `.env` is excluded from Git.
 - `.env.example` provides a safe configuration template.
-- Raw datasets and local MLflow tracking data are excluded from Git.
+- JWT signing secrets and collector API keys are not committed.
+- Raw datasets and local MLflow tracking data are excluded according to Git ignore rules.
 - Trained model files are managed through Git LFS.
+- Customer ownership is enforced using authenticated identities and database constraints.
 
-## 9. Future Architecture
+## 14. Future Architecture
 
-The following capabilities are planned and are not yet implemented:
+The following capabilities remain planned.
 
-### Infrastructure Data Collection
+### Infrastructure Monitoring
+
 - Website availability and performance monitoring.
-- Windows and Linux server telemetry collection.
-- Docker and Kubernetes monitoring.
+- Linux server telemetry collection.
+- Docker container monitoring.
+- Kubernetes cluster monitoring.
 - AWS, Azure, and Google Cloud integrations.
-- Application, API, and database monitoring.
-
-### Unified Telemetry Pipeline
-- Source-specific data collectors.
-- Unified telemetry schema.
-- Feature engineering and validation.
-- Automated telemetry ingestion.
+- Application and database monitoring.
 
 ### Intelligence Layer
-- Specialised anomaly detection models.
-- Model selection based on telemetry type.
+
+- Continuous feature processing.
+- ML models trained on real infrastructure telemetry.
+- Model selection based on telemetry source.
+- Intelligent alert filtering and severity.
+- Alert correlation and incident history.
 - LLM-powered alert explanations.
-- Incident summarisation.
-- Evidence-grounded investigation suggestions.
+- Evidence-grounded incident investigation.
 
-### Product Layer
-- Interactive monitoring dashboard.
-- Customer authentication and multi-tenancy.
-- Infrastructure onboarding and configuration.
-- Alert management and notifications.
+### Customer Product Layer
 
-## 10. Architectural Direction
+- Infrastructure onboarding.
+- Customer-facing monitoring dashboard.
+- Alert notifications.
+- Customer management and administration.
+- Production deployment and documentation.
+
+## 15. Long-Term Architectural Direction
 
 The intended long-term architecture is:
 
@@ -166,25 +464,34 @@ The intended long-term architecture is:
 Infrastructure Sources
         |
         v
-Telemetry Collectors
+Source-Specific Collectors
         |
         v
-Unified Telemetry Pipeline
+Collector Authentication
+        |
+        v
+Unified Telemetry Ingestion
+        |
+        v
+Validation and Tenant Ownership
+        |
+        v
+Telemetry Storage
         |
         v
 Feature Engineering
         |
         v
-ML Anomaly Detection Engine
+ML Anomaly Detection
         |
         v
-Alert and Event Storage
+Intelligent Alert Management
         |
         v
-LLM Intelligence Layer
+GenAI Intelligence Layer
         |
         v
-Monitoring Dashboard
+Customer-Facing Dashboard
 ```
 
 The existing anomaly detection engine will be preserved as the initial ML foundation while the platform expands to support additional infrastructure telemetry sources.

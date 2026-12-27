@@ -1,25 +1,29 @@
+
 # Telrynox
 ### AI-Powered Infrastructure Intelligence Platform
 
-Telrynox is an extensible infrastructure intelligence platform designed to detect unusual infrastructure behaviour, analyse system telemetry, and support intelligent incident investigation.
+Telrynox is a multi-tenant infrastructure intelligence platform designed to collect infrastructure telemetry, detect unusual system behaviour, and support intelligent incident investigation.
 
-The long-term vision is to help users monitor websites, servers, cloud environments, containers, applications, and other infrastructure through a unified platform.
+Its long-term vision is to provide a unified monitoring experience across servers, websites, containers, Kubernetes clusters, and cloud infrastructure.
 
-**Current development stage:** ML anomaly detection engine, API and database integration.
+**Current development stage:** Foundation and common telemetry schema.
 
 ---
 
 ## Project Vision
 
-Telrynox aims to simplify infrastructure monitoring by combining:
+Telrynox aims to simplify infrastructure monitoring through:
 
-- Machine learning-based anomaly detection.
 - Unified infrastructure telemetry collection.
+- Machine learning-based anomaly detection.
 - Automated alert management.
 - GenAI-powered incident investigation.
 - Infrastructure health and performance dashboards.
+- Secure multi-tenant customer environments.
 
-The goal is to minimise the technical effort required from users when connecting and monitoring their infrastructure.
+The platform is designed around a common telemetry pipeline so different infrastructure sources can eventually be monitored through a consistent interface.
+
+---
 
 ## Current Implementation
 
@@ -57,41 +61,109 @@ The model prioritises anomaly detection recall, with a corresponding false-posit
 MLflow is used for:
 
 - Model experiment tracking.
-- Parameter logging.
-- Metric logging.
+- Parameter and metric logging.
 - Model artifact management.
 - Model comparison and selection.
 
-### 3. Backend API
+### 3. Unified Telemetry Schema
 
-FastAPI provides the prediction and alert management interface.
+Telrynox defines a common telemetry structure for different infrastructure sources.
+
+Supported source categories:
+
+- Server
+- Website
+- Container
+- Cloud
+
+Telemetry records include:
+
+- Timestamp
+- Source type
+- Entity identifier
+- Metric name
+- Metric value
+- Unit
+- Optional hostname
+- Additional tags
+
+Telemetry batches support UUID-based identification and contain between 1 and 1,000 records.
+
+See [Unified Telemetry Schema](docs/telemetry-schema.md).
+
+### 4. Windows Server Collector
+
+The current Windows collector collects:
+
+- CPU utilization.
+- Memory utilization.
+- Disk utilization.
+- Network bytes sent and received.
+- Network upload and download throughput.
+
+Collector reliability features include:
+
+- Persistent pending batch storage.
+- Retry scheduling.
+- Exponential backoff.
+- Retry-After handling.
+- Dead-letter storage.
+- Batch acknowledgement validation.
+
+### 5. Backend API
+
+FastAPI provides authentication, anomaly prediction, alert management, and telemetry ingestion.
 
 Implemented endpoints:
 
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/` | Welcome endpoint |
-| GET | `/health` | API health check |
-| POST | `/predict` | Single-observation prediction |
-| POST | `/predict/batch` | Batch prediction |
-| GET | `/alerts` | Retrieve historical predictions |
-| GET | `/alerts?anomaly_only=true` | Retrieve anomaly records |
-| GET | `/alerts/stats` | Prediction statistics |
+| Method | Endpoint | Authentication | Description |
+|---|---|---|---|
+| GET | `/` | Public | Welcome endpoint |
+| GET | `/health` | Public | Health check |
+| POST | `/auth/login` | Public | Customer login |
+| GET | `/auth/me` | JWT | Current user profile |
+| POST | `/predict` | JWT | Single anomaly prediction |
+| POST | `/predict/batch` | JWT | Batch anomaly prediction |
+| GET | `/alerts` | JWT | Retrieve customer alerts |
+| GET | `/alerts/stats` | JWT | Customer alert statistics |
+| POST | `/telemetry` | Collector API key | Single telemetry ingestion |
+| POST | `/telemetry/batch` | Collector API key | Batch telemetry ingestion |
+| GET | `/telemetry` | JWT | Retrieve customer telemetry |
 
-The prediction endpoints save their results to PostgreSQL.
+Interactive API documentation is available through FastAPI's `/docs` endpoint when the API is running.
 
-### 4. Database
+### 6. Authentication and Multi-Tenancy
 
-PostgreSQL stores prediction history, including:
+Telrynox implements customer-based data isolation.
 
-- Prediction result.
-- Anomaly classification.
-- Anomaly score.
-- Detection threshold.
-- Message.
-- Timestamp.
+Current capabilities:
 
-### 5. Containerisation
+- Customer-specific user accounts.
+- Password hashing using Argon2.
+- JWT-based customer authentication.
+- Collector API-key authentication.
+- Customer-scoped telemetry retrieval.
+- Customer-scoped anomaly alert retrieval.
+- Collector-to-customer ownership enforcement at database level.
+
+Customer ownership is determined by authenticated identities rather than trusted customer identifiers supplied by telemetry clients.
+
+### 7. Database and Migrations
+
+PostgreSQL stores:
+
+- Customer records.
+- User accounts.
+- Collector registrations.
+- Telemetry metrics.
+- Telemetry batch registry.
+- Anomaly alerts.
+
+SQLAlchemy is used for database integration, and Alembic manages database schema migrations.
+
+Telemetry batch ingestion includes idempotency protection to prevent duplicate storage when an already processed batch is retried.
+
+### 8. Containerisation
 
 Docker and Docker Compose are used to package and run the API and PostgreSQL services.
 
@@ -101,16 +173,22 @@ Docker and Docker Compose are used to package and run the API and PostgreSQL ser
 
 | Technology | Purpose |
 |---|---|
-| Python | Core development and ML |
+| Python | Core development |
 | Scikit-learn | Machine learning |
 | Pandas and NumPy | Data processing |
 | MLflow | Experiment tracking |
 | FastAPI | Backend API |
+| Pydantic | Data validation |
 | PostgreSQL | Persistent storage |
 | SQLAlchemy | Database integration |
+| Alembic | Database migrations |
+| Argon2 | Password hashing |
+| JWT | User authentication |
 | Docker | Containerisation |
-| Docker Compose | Multi-service orchestration |
+| Docker Compose | Service orchestration |
 | Git and GitHub | Version control |
+| Git LFS | Model artifact storage |
+| Pytest | Automated testing |
 
 ---
 
@@ -120,22 +198,34 @@ Docker and Docker Compose are used to package and run the API and PostgreSQL ser
 Telrynox/
 ├── data/
 │   └── processed/
+├── docs/
+│   ├── architecture.md
+│   └── telemetry-schema.md
+├── migrations/
+│   ├── versions/
+│   └── env.py
 ├── models/
 ├── notebooks/
-│   ├── 01_environment_check.ipynb
-│   ├── 02_eda.ipynb
-│   ├── 03_model_training.ipynb
-│   └── 04_mlflow_tracking.ipynb
+├── scripts/
 ├── src/
 │   ├── api/
+│   ├── auth/
 │   ├── database/
-│   └── evaluation/
+│   ├── evaluation/
+│   └── telemetry/
+├── tests/
+├── .dockerignore
+├── .env.example
+├── .gitignore
+├── .gitattributes
+├── alembic.ini
 ├── Dockerfile
 ├── compose.yaml
 ├── requirements.txt
-├── .gitignore
 └── README.md
 ```
+
+---
 
 ## Running Locally
 
@@ -146,21 +236,194 @@ Telrynox/
 - Git
 - Git LFS
 
-### Setup
-
-Clone the repository:
+### 1. Clone the Repository
 
 ```bash
 git clone <YOUR_GITHUB_REPOSITORY_URL>
 cd Telrynox
+git lfs install
+git lfs pull
 ```
 
-Install dependencies:
+### 2. Create the Environment
+
+Create a local `.env` file using `.env.example` as a template.
+
+Configure:
+
+- PostgreSQL credentials.
+- JWT signing secret.
+- Registered collector API key.
+
+Never commit `.env` or share its secret values.
+
+### 3. Install Dependencies
+
+Activate your Python environment and install dependencies:
 
 ```bash
 pip install -r requirements.txt
 ```
 
-Create a local `.env` file containing the required PostgreSQL configuration. Never commit this file.
+### 4. Start PostgreSQL
 
-Build and start services:
+Start the database service:
+
+```bash
+docker compose up -d database
+```
+
+Check its status:
+
+```bash
+docker compose ps
+```
+
+### 5. Run Database Migrations
+
+Run Alembic migrations from the project root:
+
+```bash
+alembic upgrade head
+```
+
+When running Alembic directly from Windows, configure `POSTGRES_HOST=localhost` for that command because PostgreSQL is published on the host's port 5432. The API container uses the Docker service hostname `database`.
+
+### 6. Start the API
+
+For local development:
+
+```bash
+uvicorn src.api.main:app --reload --host 127.0.0.1 --port 8001
+```
+
+Check:
+
+```text
+http://127.0.0.1:8001/health
+```
+
+Interactive API documentation:
+
+```text
+http://127.0.0.1:8001/docs
+```
+
+### 7. Start the Windows Collector
+
+In a separate terminal, activate the same Python environment and run:
+
+```bash
+python -m src.telemetry.server_collector
+```
+
+The current collector sends batches to:
+
+```text
+http://127.0.0.1:8001/telemetry/batch
+```
+
+It requires a registered collector ID and its corresponding API key.
+
+---
+
+## Running with Docker Compose
+
+Build and start the services:
+
+```bash
+docker compose up --build -d
+```
+
+Check service status:
+
+```bash
+docker compose ps
+```
+
+API:
+
+```text
+http://localhost:8000
+```
+
+API documentation:
+
+```text
+http://localhost:8000/docs
+```
+
+Database:
+
+```text
+localhost:5432
+```
+
+Stop services:
+
+```bash
+docker compose down
+```
+
+The PostgreSQL data volume is retained when services are stopped. Do not use `docker compose down -v` unless you intentionally want to delete the database volume.
+
+**Database migrations:** The Docker image includes Alembic and the migration files. The API container can inspect and execute migrations using the Docker database hostname `database`. The current database migration state has been verified at `e25e6d92fd67`.
+
+---
+
+## Testing
+
+Run the complete test suite:
+
+```bash
+pytest -v
+```
+
+The test suite covers:
+
+- API health and authentication.
+- Customer data isolation.
+- Telemetry schema validation.
+- Collector authentication and ingestion.
+- Batch idempotency.
+- Telemetry storage and retry behaviour.
+- Network metric collection.
+- Feature engineering.
+
+---
+
+## Development Roadmap
+
+1. **Foundation and common telemetry schema**
+   Define how every infrastructure collector represents its data.
+2. **Website monitoring**
+   Build a URL-based monitoring system that requires minimal customer setup.
+3. **Infrastructure collectors**
+   Windows, Linux, Docker, Kubernetes and cloud integrations.
+4. **Feature engineering and ML**
+   Build compatible feature pipelines and train models using real telemetry.
+5. **Intelligent alert management**
+   Filtering, severity, correlation, incident history and statistics.
+6. **GenAI intelligence layer**
+   Natural-language incident investigation grounded in collected evidence.
+7. **Customer-facing product**
+   Onboarding, dashboard, authentication, deployment and documentation.
+
+---
+
+## Security
+
+- Never commit `.env` files or credentials.
+- Use strong JWT signing secrets.
+- Keep collector API keys private.
+- Use Git LFS for model artifacts.
+- Enforce customer ownership through authenticated identities.
+- Do not expose customer telemetry across tenant boundaries.
+
+---
+
+## Project Status
+
+Telrynox is under active development.
+
+The current focus is completing the foundation, common telemetry schema, secure ingestion pipeline, and multi-tenant data ownership before beginning website monitoring.

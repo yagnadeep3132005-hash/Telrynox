@@ -7,8 +7,15 @@ COPY requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
+# Application source code
 COPY src/ ./src/
+
+# Trained machine learning models
 COPY models/ ./models/
+
+# Alembic database migration configuration
+COPY alembic.ini .
+COPY migrations/ ./migrations/
 
 EXPOSE 8000
 
