@@ -46,6 +46,18 @@ from src.database.crud import (
     get_telemetry_metrics
 )
 
+from src.website.schemas import (
+    WebsiteMonitorCreate,
+    WebsiteMonitorResponse
+)
+
+from src.website.crud import (
+    create_website_monitor,
+    get_customer_website_monitors,
+    get_customer_website_monitor,
+    delete_website_monitor,
+    reactivate_website_monitor
+)
 
 # ==========================================
 # CREATE FASTAPI APPLICATION
@@ -539,3 +551,177 @@ def read_telemetry(
             for metric in metrics
         ]
     }
+
+# ==========================================
+# WEBSITE MONITORING API
+# ==========================================
+
+@app.post(
+    "/websites",
+    response_model=WebsiteMonitorResponse,
+    status_code=201
+)
+
+@app.post(
+    "/websites",
+    response_model=WebsiteMonitorResponse,
+    status_code=201
+)
+def register_website(
+    request: WebsiteMonitorCreate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Register a website for the authenticated customer."""
+
+    customer_id = current_user.customer_id
+    website_url = str(request.url)
+
+    # Check whether this customer already has this URL.
+    existing_monitor = (
+        db.query(models.WebsiteMonitor)
+        .filter(
+            models.WebsiteMonitor.customer_id == customer_id,
+            models.WebsiteMonitor.url == website_url
+        )
+        .first()
+    )
+
+    if existing_monitor is not None:
+
+        if existing_monitor.is_active:
+            detail = (
+                "This website is already being monitored."
+            )
+        else:
+            detail = (
+                "An inactive monitor already exists for this URL. "
+                "Reactivate the existing monitor instead."
+            )
+
+        raise HTTPException(
+            status_code=409,
+            detail=detail
+        )
+
+    try:
+        monitor = create_website_monitor(
+            db=db,
+            customer_id=customer_id,
+            monitor_data=request.model_dump()
+        )
+
+        return monitor
+
+    except IntegrityError as exc:
+
+        # Handle concurrent duplicate registration attempts.
+        constraint_name = getattr(
+            getattr(exc.orig, "diag", None),
+            "constraint_name",
+            None
+        )
+
+        if constraint_name == "uq_website_monitors_customer_url":
+            raise HTTPException(
+                status_code=409,
+                detail="This website is already registered."
+            ) from exc
+
+        # Do not hide unrelated database errors.
+        raise
+
+
+
+@app.get(
+    "/websites",
+    response_model=list[WebsiteMonitorResponse]
+)
+def list_websites(
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """List websites belonging to the authenticated customer."""
+
+    return get_customer_website_monitors(
+        db=db,
+        customer_id=current_user.customer_id
+    )
+
+
+@app.get(
+    "/websites/{monitor_id}",
+    response_model=WebsiteMonitorResponse
+)
+def get_website(
+    monitor_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Retrieve one website belonging to the authenticated customer."""
+
+    monitor = get_customer_website_monitor(
+        db=db,
+        customer_id=current_user.customer_id,
+        monitor_id=monitor_id
+    )
+
+    if monitor is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Website monitor not found"
+        )
+
+    return monitor
+
+
+@app.delete("/websites/{monitor_id}")
+def remove_website(
+    monitor_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Delete a website belonging to the authenticated customer."""
+
+    monitor = delete_website_monitor(
+        db=db,
+        customer_id=current_user.customer_id,
+        monitor_id=monitor_id
+    )
+
+    if monitor is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Website monitor not found"
+        )
+
+    return {
+        "message": "Website monitor deleted successfully",
+        "monitor_id": monitor_id
+    }
+
+
+@app.post(
+    "/websites/{monitor_id}/reactivate",
+    response_model=WebsiteMonitorResponse
+)
+def reactivate_website(
+    monitor_id: str,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """Reactivate an inactive website monitor."""
+
+    monitor = reactivate_website_monitor(
+        db=db,
+        customer_id=current_user.customer_id,
+        monitor_id=monitor_id
+    )
+
+    if monitor is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Website monitor not found"
+        )
+
+    return monitor

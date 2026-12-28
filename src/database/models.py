@@ -10,14 +10,15 @@ from sqlalchemy import (
     JSON,
     ForeignKey,
     ForeignKeyConstraint,
-    UniqueConstraint
+    UniqueConstraint,
+    CheckConstraint
 )
 
 from sqlalchemy.sql import func
 
 from src.database.connection import Base
 
-
+from uuid import uuid4
 # ==========================================
 # CUSTOMER MODEL
 # ==========================================
@@ -347,4 +348,179 @@ class TelemetryBatch(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False
+    )
+
+# ==========================================
+# WEBSITE MONITOR MODEL
+# ==========================================
+
+class WebsiteMonitor(Base):
+
+    __tablename__ = "website_monitors"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "monitor_id",
+            "customer_id",
+            name="uq_website_monitors_monitor_customer"
+        ),
+        UniqueConstraint(
+            "customer_id",
+            "url",
+            name="uq_website_monitors_customer_url"
+        ),
+        CheckConstraint(
+            "check_interval_seconds > 0",
+            name="ck_website_monitors_positive_interval"
+        ),
+        CheckConstraint(
+            "timeout_seconds > 0",
+            name="ck_website_monitors_positive_timeout"
+        ),
+    )
+
+    monitor_id = Column(
+        String(36),
+        primary_key=True,
+        default=lambda: str(uuid4())
+    )
+
+    customer_id = Column(
+        String(64),
+        ForeignKey("customers.customer_id"),
+        nullable=False,
+        index=True
+    )
+
+    name = Column(
+        String(255),
+        nullable=False
+    )
+
+    url = Column(
+        String(2048),
+        nullable=False
+    )
+
+    check_interval_seconds = Column(
+        Integer,
+        nullable=False,
+        default=60
+    )
+
+    timeout_seconds = Column(
+        Integer,
+        nullable=False,
+        default=10
+    )
+
+    is_active = Column(
+        Boolean,
+        nullable=False,
+        default=True
+    )
+
+    next_check_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        index=True
+    )
+
+    lease_expires_at = Column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False
+    )
+
+# ==========================================
+# WEBSITE CHECK RESULT MODEL
+# ==========================================
+
+class WebsiteCheckResult(Base):
+
+    __tablename__ = "website_check_results"
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["monitor_id", "customer_id"],
+            [
+                "website_monitors.monitor_id",
+                "website_monitors.customer_id"
+            ],
+            name="fk_website_results_monitor_customer"
+        ),
+        CheckConstraint(
+            "response_time_ms IS NULL OR response_time_ms >= 0",
+            name="ck_website_results_nonnegative_response_time"
+        ),
+    )
+
+    id = Column(
+        Integer,
+        primary_key=True
+    )
+
+    monitor_id = Column(
+        String(36),
+        nullable=False,
+        index=True
+    )
+
+    customer_id = Column(
+        String(64),
+        nullable=False,
+        index=True
+    )
+
+    checked_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        index=True
+    )
+
+    is_available = Column(
+        Boolean,
+        nullable=False
+    )
+
+    http_status_code = Column(
+        Integer,
+        nullable=True
+    )
+
+    response_time_ms = Column(
+        Float,
+        nullable=True
+    )
+
+    ssl_valid = Column(
+        Boolean,
+        nullable=True
+    )
+
+    ssl_expiry_date = Column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+    ssl_status = Column(
+        String(20),
+        nullable=True,
+        index=True
+    )
+
+    error_message = Column(
+        Text,
+        nullable=True
+    )
+
+    error_type = Column(
+        String(50),
+        nullable=True,
+        index=True
     )

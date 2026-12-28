@@ -11,9 +11,27 @@ services:
     environment:
       POSTGRES_HOST: database
 
-
     ports:
       - "8000:8000"
+
+    depends_on:
+      database:
+        condition: service_healthy
+
+    restart: unless-stopped
+
+  telrynox-monitor-worker:
+    build: .
+    image: telrynox-api
+    container_name: telrynox-monitor-worker
+
+    env_file:
+      - .env
+
+    environment:
+      POSTGRES_HOST: database
+
+    command: ["python", "-m", "src.website.worker"]
 
     depends_on:
       database:

@@ -1,4 +1,3 @@
-
 # Telrynox
 ### AI-Powered Infrastructure Intelligence Platform
 
@@ -6,7 +5,7 @@ Telrynox is a multi-tenant infrastructure intelligence platform designed to coll
 
 Its long-term vision is to provide a unified monitoring experience across servers, websites, containers, Kubernetes clusters, and cloud infrastructure.
 
-**Current development stage:** Foundation and common telemetry schema.
+**Current development stage:** Website monitoring.
 
 ---
 
@@ -112,7 +111,7 @@ Collector reliability features include:
 
 ### 5. Backend API
 
-FastAPI provides authentication, anomaly prediction, alert management, and telemetry ingestion.
+FastAPI provides authentication, anomaly prediction, alert management, telemetry ingestion, and website monitor management.
 
 Implemented endpoints:
 
@@ -129,6 +128,11 @@ Implemented endpoints:
 | POST | `/telemetry` | Collector API key | Single telemetry ingestion |
 | POST | `/telemetry/batch` | Collector API key | Batch telemetry ingestion |
 | GET | `/telemetry` | JWT | Retrieve customer telemetry |
+| POST | `/websites` | JWT | Register a website monitor |
+| GET | `/websites` | JWT | Retrieve active website monitors |
+| GET | `/websites/{monitor_id}` | JWT | Retrieve a website monitor |
+| DELETE | `/websites/{monitor_id}` | JWT | Deactivate a website monitor |
+| POST | `/websites/{monitor_id}/reactivate` | JWT | Reactivate a website monitor |
 
 Interactive API documentation is available through FastAPI's `/docs` endpoint when the API is running.
 
@@ -145,8 +149,12 @@ Current capabilities:
 - Customer-scoped telemetry retrieval.
 - Customer-scoped anomaly alert retrieval.
 - Collector-to-customer ownership enforcement at database level.
+- Customer-scoped website monitor management.
+- Customer-scoped website monitoring history.
 
 Customer ownership is determined by authenticated identities rather than trusted customer identifiers supplied by telemetry clients.
+
+Website monitors and their monitoring results are associated with customer ownership to prevent cross-tenant access.
 
 ### 7. Database and Migrations
 
@@ -158,14 +166,59 @@ PostgreSQL stores:
 - Telemetry metrics.
 - Telemetry batch registry.
 - Anomaly alerts.
+- Website monitors.
+- Website monitoring check results.
 
 SQLAlchemy is used for database integration, and Alembic manages database schema migrations.
 
 Telemetry batch ingestion includes idempotency protection to prevent duplicate storage when an already processed batch is retried.
 
+Website monitoring results are stored persistently in PostgreSQL. Deactivating a website monitor preserves its historical check records.
+
 ### 8. Containerisation
 
-Docker and Docker Compose are used to package and run the API and PostgreSQL services.
+Docker and Docker Compose are used to package and run:
+
+- FastAPI application.
+- PostgreSQL database.
+- Independent website monitoring worker.
+
+The API and monitoring worker use the same application image but run as separate services.
+
+### 9. Website Monitoring
+
+Telrynox includes a scheduled website monitoring engine for monitoring externally accessible HTTP and HTTPS endpoints.
+
+Implemented capabilities:
+
+- Customer-scoped website monitor registration and retrieval.
+- Website monitor activation, deactivation and reactivation.
+- Configurable monitoring intervals and request timeouts.
+- Periodic checks through an independent Docker monitoring worker.
+- HTTP availability and status-code classification.
+- Response-time measurement.
+- Secure DNS resolution and protection against requests to private or non-public IP addresses.
+- HTTPS certificate inspection.
+- SSL certificate expiry classification: HEALTHY, WARNING, CRITICAL, EXPIRED and UNKNOWN.
+- Persistent website check history in PostgreSQL.
+- Database-backed worker leases to prevent duplicate monitor claims.
+- Customer isolation for website monitors and monitoring history.
+- Failure classification for DNS, timeout, connection, HTTP, SSL and validation errors.
+
+The monitoring worker periodically claims due website monitors, performs checks, saves results, and schedules subsequent checks.
+
+HTTP availability monitoring and SSL certificate inspection are performed independently so that an HTTP failure does not automatically erase an independently obtained SSL result.
+
+Monitoring history includes:
+
+- Check timestamp.
+- Availability status.
+- HTTP status code.
+- Response time.
+- SSL validity.
+- SSL expiry information.
+- SSL health classification.
+- Error classification and diagnostic information where available.
 
 ---
 
@@ -184,6 +237,8 @@ Docker and Docker Compose are used to package and run the API and PostgreSQL ser
 | Alembic | Database migrations |
 | Argon2 | Password hashing |
 | JWT | User authentication |
+| aiohttp | Asynchronous HTTP monitoring |
+| asyncio | Asynchronous monitoring execution |
 | Docker | Containerisation |
 | Docker Compose | Service orchestration |
 | Git and GitHub | Version control |
@@ -212,7 +267,18 @@ Telrynox/
 │   ├── auth/
 │   ├── database/
 │   ├── evaluation/
-│   └── telemetry/
+│   ├── telemetry/
+│   └── website/
+│       ├── crud.py
+│       ├── http_client.py
+│       ├── resolver.py
+│       ├── scheduler_store.py
+│       ├── schemas.py
+│       ├── security.py
+│       ├── service.py
+│       ├── ssl_monitor.py
+│       ├── ssl_status.py
+│       └── worker.py
 ├── tests/
 ├── .dockerignore
 ├── .env.example
@@ -239,7 +305,7 @@ Telrynox/
 ### 1. Clone the Repository
 
 ```bash
-git clone <YOUR_GITHUB_REPOSITORY_URL>
+git clone https://github.com/yagnadeep3132005-hash/Telrynox.git
 cd Telrynox
 git lfs install
 git lfs pull
@@ -287,7 +353,7 @@ Run Alembic migrations from the project root:
 alembic upgrade head
 ```
 
-When running Alembic directly from Windows, configure `POSTGRES_HOST=localhost` for that command because PostgreSQL is published on the host's port 5432. The API container uses the Docker service hostname `database`.
+When running Alembic directly from Windows, configure `POSTGRES_HOST=localhost` for that command because PostgreSQL is published on the host's port 5432. The API and worker containers use the Docker service hostname `database`.
 
 ### 6. Start the API
 
@@ -335,6 +401,8 @@ Build and start the services:
 docker compose up --build -d
 ```
 
+This starts the API, PostgreSQL database and website monitoring worker.
+
 Check service status:
 
 ```bash
@@ -353,6 +421,24 @@ API documentation:
 http://localhost:8000/docs
 ```
 
+Health check:
+
+```text
+http://localhost:8000/health
+```
+
+View website monitoring worker logs:
+
+```bash
+docker compose logs -f telrynox-monitor-worker
+```
+
+View the latest worker logs:
+
+```bash
+docker compose logs --tail 50 telrynox-monitor-worker
+```
+
 Database:
 
 ```text
@@ -367,7 +453,7 @@ docker compose down
 
 The PostgreSQL data volume is retained when services are stopped. Do not use `docker compose down -v` unless you intentionally want to delete the database volume.
 
-**Database migrations:** The Docker image includes Alembic and the migration files. The API container can inspect and execute migrations using the Docker database hostname `database`. The current database migration state has been verified at `e25e6d92fd67`.
+**Database migrations:** The Docker image includes Alembic and the migration files. The API container can inspect and execute migrations using the Docker database hostname `database`.
 
 ---
 
@@ -389,24 +475,42 @@ The test suite covers:
 - Telemetry storage and retry behaviour.
 - Network metric collection.
 - Feature engineering.
+- Website monitor lifecycle and customer isolation.
+- Secure HTTP requests and DNS resolution.
+- Website availability and failure classification.
+- SSL certificate monitoring and expiry classification.
+- Worker scheduling, database leases and reliability.
 
 ---
 
 ## Development Roadmap
 
 1. **Foundation and common telemetry schema**
+
    Define how every infrastructure collector represents its data.
+
 2. **Website monitoring**
+
    Build a URL-based monitoring system that requires minimal customer setup.
+
 3. **Infrastructure collectors**
+
    Windows, Linux, Docker, Kubernetes and cloud integrations.
+
 4. **Feature engineering and ML**
+
    Build compatible feature pipelines and train models using real telemetry.
+
 5. **Intelligent alert management**
+
    Filtering, severity, correlation, incident history and statistics.
+
 6. **GenAI intelligence layer**
+
    Natural-language incident investigation grounded in collected evidence.
+
 7. **Customer-facing product**
+
    Onboarding, dashboard, authentication, deployment and documentation.
 
 ---
@@ -419,6 +523,8 @@ The test suite covers:
 - Use Git LFS for model artifacts.
 - Enforce customer ownership through authenticated identities.
 - Do not expose customer telemetry across tenant boundaries.
+- Validate website URLs and resolved IP addresses before making outbound monitoring requests.
+- Do not disable TLS certificate verification to make an HTTPS check succeed.
 
 ---
 
@@ -426,4 +532,8 @@ The test suite covers:
 
 Telrynox is under active development.
 
-The current focus is completing the foundation, common telemetry schema, secure ingestion pipeline, and multi-tenant data ownership before beginning website monitoring.
+The foundation and common telemetry schema stage is complete.
+
+The website monitoring stage is currently being finalised. It includes scheduled HTTP/HTTPS checks, SSL certificate monitoring, secure DNS resolution, multi-tenant monitor management, and persistent monitoring history.
+
+The next development stage will introduce additional infrastructure collectors for Windows, Linux, Docker, Kubernetes and cloud integrations.
