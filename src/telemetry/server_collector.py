@@ -73,27 +73,73 @@ previous_network = {}
 # COLLECT SERVER TELEMETRY
 # ==========================================
 
+
 def collect_server_telemetry():
 
     global previous_network
 
     hostname = socket.gethostname()
 
-    # CPU utilization
+    # ==========================================
+    # CPU UTILIZATION
+    # ==========================================
+
     cpu_usage = psutil.cpu_percent(interval=1)
 
-    # Memory utilization
+    # ==========================================
+    # MEMORY UTILIZATION
+    # ==========================================
+
     memory = psutil.virtual_memory()
     memory_usage = memory.percent
 
-    # Disk utilization
-    disk = psutil.disk_usage("C:\\")
-    disk_usage = disk.percent
+    # ==========================================
+    # COMMON TIMESTAMP
+    # ==========================================
 
-    # Common timestamp for this observation
     timestamp = datetime.now(timezone.utc)
 
-    # Collect statistics separately for every network interface.
+    # ==========================================
+    # DISK UTILIZATION - ALL PARTITIONS
+    # ==========================================
+
+    disk_records = []
+
+    for partition in psutil.disk_partitions():
+
+        mountpoint = partition.mountpoint
+
+        try:
+            disk = psutil.disk_usage(mountpoint)
+
+            disk_records.append(
+                TelemetryRecord(
+                    timestamp=timestamp,
+                    source_type="server",
+                    entity_id=hostname,
+                    metric_name="disk_usage",
+                    metric_value=disk.percent,
+                    unit="percent",
+                    hostname=hostname,
+                    tags={
+                        "mountpoint": mountpoint
+                    }
+                )
+            )
+
+        except (PermissionError, OSError) as error:
+
+            print(
+                f"Unable to collect disk usage for "
+                f"{mountpoint}: {error}"
+            )
+
+            continue
+
+    # ==========================================
+    # NETWORK COLLECTION
+    # ==========================================
+
     network_interfaces = psutil.net_io_counters(pernic=True)
 
     current_time = time.monotonic()
@@ -118,18 +164,12 @@ def collect_server_telemetry():
             metric_value=memory_usage,
             unit="percent",
             hostname=hostname
-        ),
-
-        TelemetryRecord(
-            timestamp=timestamp,
-            source_type="server",
-            entity_id=hostname,
-            metric_name="disk_usage",
-            metric_value=disk_usage,
-            unit="percent",
-            hostname=hostname
         )
+
     ]
+
+    # Add all disk records to the main telemetry collection.
+    telemetry_records.extend(disk_records)
 
     # Store the current snapshots for interfaces detected in this cycle.
     current_network = {}
@@ -262,6 +302,7 @@ def collect_server_telemetry():
     previous_network = current_network
 
     return telemetry_records
+
 
 
 # ==========================================

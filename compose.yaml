@@ -10,6 +10,7 @@ services:
 
     environment:
       POSTGRES_HOST: database
+      POSTGRES_PORT: "5432"
 
     ports:
       - "8000:8000"
@@ -30,7 +31,7 @@ services:
 
     environment:
       POSTGRES_HOST: database
-
+      POSTGRES_PORT: "5432"
     command: ["python", "-m", "src.website.worker"]
 
     depends_on:
@@ -52,7 +53,7 @@ services:
       - postgres_data:/var/lib/postgresql/data
 
     ports:
-      - "5432:5432"
+      - "5433:5432"
 
     restart: unless-stopped
 

@@ -33,6 +33,14 @@ def configure_collector_mocks(monkeypatch, network_snapshots, times):
 
     monkeypatch.setattr(
         server_collector.psutil,
+        "disk_partitions",
+        lambda all=False: [
+            SimpleNamespace(mountpoint="C:\\"),
+        ]
+    )
+
+    monkeypatch.setattr(
+        server_collector.psutil,
         "disk_usage",
         lambda path: SimpleNamespace(percent=70.0)
     )
@@ -53,7 +61,6 @@ def configure_collector_mocks(monkeypatch, network_snapshots, times):
 def test_multiple_network_interfaces_are_collected_independently(
     monkeypatch
 ):
-
     network_snapshots = [
         {
             "Wi-Fi": SimpleNamespace(
@@ -109,7 +116,6 @@ def test_multiple_network_interfaces_are_collected_independently(
 def test_network_throughput_is_calculated_independently(
     monkeypatch
 ):
-
     network_snapshots = [
         {
             "Wi-Fi": SimpleNamespace(
@@ -185,7 +191,6 @@ def test_network_throughput_is_calculated_independently(
 def test_new_network_interface_establishes_baseline(
     monkeypatch
 ):
-
     network_snapshots = [
         {
             "Wi-Fi": SimpleNamespace(
@@ -241,3 +246,134 @@ def test_new_network_interface_establishes_baseline(
     ]
 
     assert len(ethernet_counters) == 2
+
+
+def test_multiple_disk_partitions_are_collected_independently(
+    monkeypatch
+):
+    configure_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "Wi-Fi": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    partitions = [
+        SimpleNamespace(mountpoint="C:\\"),
+        SimpleNamespace(mountpoint="D:\\"),
+        SimpleNamespace(mountpoint="E:\\")
+    ]
+
+    monkeypatch.setattr(
+        server_collector.psutil,
+        "disk_partitions",
+        lambda all=False: partitions
+    )
+
+    disk_values = {
+        "C:\\": 65.0,
+        "D:\\": 42.0,
+        "E:\\": 78.0
+    }
+
+    monkeypatch.setattr(
+        server_collector.psutil,
+        "disk_usage",
+        lambda path: SimpleNamespace(
+            percent=disk_values[path]
+        )
+    )
+
+    records = server_collector.collect_server_telemetry()
+
+    disk_records = [
+        record for record in records
+        if record.metric_name == "disk_usage"
+    ]
+
+    assert len(disk_records) == 3
+
+    disk_usage_by_drive = {
+        record.tags["mountpoint"]: record.metric_value
+        for record in disk_records
+    }
+
+    assert disk_usage_by_drive == {
+        "C:\\": 65.0,
+        "D:\\": 42.0,
+        "E:\\": 78.0
+    }
+
+
+def test_inaccessible_disk_partition_does_not_stop_collection(
+    monkeypatch
+):
+    configure_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "Wi-Fi": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    partitions = [
+        SimpleNamespace(mountpoint="C:\\"),
+        SimpleNamespace(mountpoint="D:\\"),
+        SimpleNamespace(mountpoint="E:\\")
+    ]
+
+    monkeypatch.setattr(
+        server_collector.psutil,
+        "disk_partitions",
+        lambda all=False: partitions
+    )
+
+    disk_values = {
+        "C:\\": 65.0,
+        "E:\\": 78.0
+    }
+
+    def mock_disk_usage(path):
+
+        if path == "D:\\":
+            raise PermissionError("Access denied")
+
+        return SimpleNamespace(
+            percent=disk_values[path]
+        )
+
+    monkeypatch.setattr(
+        server_collector.psutil,
+        "disk_usage",
+        mock_disk_usage
+    )
+
+    records = server_collector.collect_server_telemetry()
+
+    disk_records = [
+        record for record in records
+        if record.metric_name == "disk_usage"
+    ]
+
+    assert len(disk_records) == 2
+
+    collected_mountpoints = {
+        record.tags["mountpoint"]
+        for record in disk_records
+    }
+
+    assert collected_mountpoints == {
+        "C:\\",
+        "E:\\"
+    }

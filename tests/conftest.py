@@ -27,7 +27,7 @@ def sample_telemetry_record():
 # Database transaction isolation
 # --------------------------------------------------
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def db_session():
 
     connection = engine.connect()
