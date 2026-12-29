@@ -26,7 +26,12 @@ TELEMETRY_DIR = Path(
     )
 )
 
-TELEMETRY_FILE = TELEMETRY_DIR / "server_telemetry.csv"
+TELEMETRY_FILENAME = os.getenv(
+    "TELRYNOX_TELEMETRY_FILENAME",
+    "server_telemetry.csv"
+)
+
+TELEMETRY_FILE = TELEMETRY_DIR / TELEMETRY_FILENAME
 
 PENDING_QUEUE_FILE = TELEMETRY_DIR / "pending_batches.json"
 
