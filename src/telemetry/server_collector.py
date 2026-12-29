@@ -3,14 +3,11 @@ import os
 import sys
 import time
 import socket
-import uuid
-import requests
-
+from src.telemetry import collector_client
 from pathlib import Path
-from datetime import datetime, timezone, timedelta
-from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
-
+import requests
 import psutil
 
 
@@ -325,254 +322,51 @@ def collect_server_telemetry():
 
 
 
+
 # ==========================================
-# CREATE A UNIQUE TELEMETRY BATCH
+# SHARED DELIVERY COMPATIBILITY WRAPPERS
 # ==========================================
 
 def create_telemetry_batch(records):
 
-    return {
-        "batch_id": str(uuid.uuid4()),
+    return collector_client.create_telemetry_batch(
+        records=records,
+        collector_id=COLLECTOR_ID,
+    )
 
-        "collector_id": COLLECTOR_ID,
-
-        "records": [
-            record.model_dump(mode="json")
-            for record in records
-        ]
-    }
-
-# ==========================================
-# RETRY HELPERS
-# ==========================================
 
 def get_retry_after_seconds(response):
 
-    retry_after = response.headers.get("Retry-After")
-
-    if not retry_after:
-        return None
-
-    # Retry-After can be a number of seconds.
-    try:
-        return max(1, int(retry_after))
-    except ValueError:
-        pass
-
-    # It can also be an HTTP date.
-    try:
-        retry_time = parsedate_to_datetime(retry_after)
-
-        if retry_time.tzinfo is None:
-            retry_time = retry_time.replace(
-                tzinfo=timezone.utc
-            )
-
-        delay = (
-            retry_time - datetime.now(timezone.utc)
-        ).total_seconds()
-
-        return max(1, int(delay))
-
-    except (TypeError, ValueError, OverflowError):
-        return None
+    return collector_client.get_retry_after_seconds(response)
 
 
 def schedule_batch_retry(batch, reason, retry_after=None):
 
-    batch_id = batch["batch_id"]
-
-    state = get_retry_state(batch_id)
-
-    attempts = state["attempts"] + 1
-
-    # Exponential backoff.
-    delay = min(
-        INITIAL_RETRY_DELAY * (2 ** (attempts - 1)),
-        MAX_RETRY_DELAY
+    return collector_client.schedule_batch_retry(
+        batch=batch,
+        reason=reason,
+        retry_after=retry_after,
+        initial_retry_delay=INITIAL_RETRY_DELAY,
+        max_retry_delay=MAX_RETRY_DELAY,
     )
 
-    # Respect the server's Retry-After instruction.
-    if retry_after is not None:
-        delay = retry_after
-
-    next_retry = (
-        datetime.now(timezone.utc)
-        + timedelta(seconds=delay)
-    ).isoformat()
-
-    update_retry_state(
-        batch_id=batch_id,
-        attempts=attempts,
-        next_retry_at=next_retry,
-        last_error=str(reason)
-    )
-
-    print("\nBATCH RETRY SCHEDULED")
-    print(f"Batch ID: {batch_id}")
-    print(f"Attempt: {attempts}")
-    print(f"Next retry in: {delay} seconds")
-    print(f"Reason: {reason}")
-
-# ==========================================
-# SEND ONE PENDING BATCH
-# ==========================================
 
 def send_batch(batch):
 
-    try:
+    return collector_client.send_batch(
+        batch=batch,
+        api_url=API_URL,
+        collector_id=COLLECTOR_ID,
+        headers=HEADERS,
+    )
 
-        response = requests.post(
-            API_URL,
-            json=batch,
-            headers=HEADERS,
-            timeout=15
-        )
-
-        response.raise_for_status()
-
-        result = response.json()
-
-        # Validate API acknowledgement.
-        if result.get("status") != "accepted":
-
-            reason = "API did not acknowledge the batch."
-
-            schedule_batch_retry(batch, reason)
-
-            return False
-
-        if result.get("total_records") != len(batch["records"]):
-
-            reason = "API acknowledgement record count mismatch."
-
-            schedule_batch_retry(batch, reason)
-
-            return False
-
-        if result.get("collector_id") != COLLECTOR_ID:
-
-            reason = "API acknowledgement collector ID mismatch."
-
-            schedule_batch_retry(batch, reason)
-
-            return False
-
-        print("\nAPI TRANSMISSION SUCCESSFUL")
-        print(f"Batch ID: {batch['batch_id']}")
-        print(f"Collector: {result['collector_id']}")
-        print(f"Records accepted: {result['total_records']}")
-        print(f"Duplicate retry: {result.get('duplicate', False)}")
-
-        return True
-
-    except requests.exceptions.HTTPError as error:
-
-        status_code = error.response.status_code
-
-        print("\nAPI REJECTED THE BATCH")
-        print(f"HTTP status: {status_code}")
-        print(f"Reason: {error}")
-
-        # Temporary HTTP errors.
-        if status_code in (408, 429) or 500 <= status_code <= 599:
-
-            retry_after = get_retry_after_seconds(
-                error.response
-            )
-
-            schedule_batch_retry(
-                batch=batch,
-                reason=error,
-                retry_after=retry_after
-            )
-
-        # Permanent client-side errors.
-        else:
-
-            move_batch_to_dead_letter(
-                batch=batch,
-                reason=str(error),
-                status_code=status_code
-            )
-
-        return False
-
-    except requests.RequestException as error:
-
-        print("\nAPI TRANSMISSION FAILED")
-        print(f"Reason: {error}")
-
-        schedule_batch_retry(
-            batch=batch,
-            reason=error
-        )
-
-        return False
-
-    except ValueError as error:
-
-        print("\nINVALID API RESPONSE")
-        print(f"Reason: {error}")
-
-        schedule_batch_retry(
-            batch=batch,
-            reason=error
-        )
-
-        return False
-
-
-# ==========================================
-# PROCESS PENDING BATCHES
-# ==========================================
 
 def transmit_pending_batches():
 
-    batches = load_pending_batches()
+    return collector_client.transmit_pending_batches(
+        send_function=send_batch
+    )
 
-    if not batches:
-        print("\nNo pending batches.")
-        return
-
-    print(f"\nPending batches: {len(batches)}")
-
-    for batch in batches:
-
-        batch_id = batch["batch_id"]
-
-        print(f"\nProcessing batch: {batch_id}")
-
-        # Respect the persistent retry schedule.
-        if not is_retry_due(batch_id):
-
-            state = get_retry_state(batch_id)
-
-            print("Retry not due yet.")
-            print(
-                f"Next retry: {state['next_retry_at']}"
-            )
-
-            continue
-
-        successful = send_batch(batch)
-
-        if successful:
-
-            remove_pending_batch(batch_id)
-
-            clear_retry_state(batch_id)
-
-            print("Batch acknowledged and removed.")
-
-        else:
-
-            print(
-                "Batch was not acknowledged. "
-                "Its retry state has been handled."
-            )
-
-    print("\nPending batch processing completed.")
 
 
 # ==========================================
