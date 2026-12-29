@@ -9,13 +9,22 @@ from datetime import datetime, timezone
 from src.telemetry.schemas import TelemetryRecord
 
 
+
 # ==========================================
 # PROJECT PATHS
 # ==========================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-TELEMETRY_DIR = PROJECT_ROOT / "data" / "telemetry"
+# Allow individual collectors to use separate storage.
+# If no environment variable is provided, preserve
+# the existing Windows/default storage directory.
+TELEMETRY_DIR = Path(
+    os.getenv(
+        "TELRYNOX_TELEMETRY_DIR",
+        str(PROJECT_ROOT / "data" / "telemetry")
+    )
+)
 
 TELEMETRY_FILE = TELEMETRY_DIR / "server_telemetry.csv"
 
