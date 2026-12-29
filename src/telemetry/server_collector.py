@@ -38,9 +38,20 @@ from src.telemetry.telemetry_storage import (
 )
 
 
-API_URL = "http://127.0.0.1:8001/telemetry/batch"
 
-COLLECTOR_ID = "windows-server-collector-001"
+# ==========================================
+# COLLECTOR CONFIGURATION
+# ==========================================
+
+API_URL = os.getenv(
+    "TELRYNOX_API_URL",
+    "http://127.0.0.1:8001/telemetry/batch"
+)
+
+COLLECTOR_ID = os.getenv(
+    "TELRYNOX_COLLECTOR_ID",
+    "windows-server-collector-001"
+)
 
 API_KEY = os.getenv("TELRYNOX_COLLECTOR_API_KEY")
 
@@ -50,9 +61,18 @@ if not API_KEY:
         "Check TELRYNOX_COLLECTOR_API_KEY in your .env file."
     )
 
+if not COLLECTOR_ID.strip():
+    raise RuntimeError(
+        "Collector ID cannot be empty. "
+        "Check TELRYNOX_COLLECTOR_ID in your .env file."
+    )
+
 HEADERS = {
     "Authorization": f"Bearer {API_KEY}"
 }
+
+
+
 
 # ==========================================
 # RETRY CONFIGURATION

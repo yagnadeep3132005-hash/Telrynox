@@ -1,5 +1,6 @@
 
 import os
+import uuid
 from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
@@ -402,7 +403,7 @@ def test_authenticated_collector_can_ingest_telemetry():
             "Authorization": f"Bearer {api_key}"
         },
         json={
-            "batch_id": "550e8400-e29b-41d4-a716-446655440002",
+            "batch_id": str(uuid.uuid4()),
             "collector_id": "windows-server-collector-001",
             "records": [
                 {
