@@ -140,7 +140,8 @@ def collect_node_metrics(core_api, timestamp):
 
         hostname = node_name
 
-        node_id = f"node:{node_name}"
+        node_uid = getattr(node.metadata, "uid", None)
+        node_id = f"node:{node_uid}" if node_uid else f"node:{node_name}"
 
         records.extend([
 
@@ -244,7 +245,12 @@ def collect_pod_metrics(core_api, timestamp):
         pod_name = pod.metadata.name
         node_name = pod.spec.node_name
 
-        entity_id = f"pod:{namespace}:{pod_name}"
+        pod_uid = getattr(pod.metadata, "uid", None)
+        entity_id = (
+            f"pod:{namespace}:{pod_uid}"
+            if pod_uid
+            else f"pod:{namespace}:{pod_name}"
+        )
 
         phase = pod.status.phase or "Unknown"
 
@@ -360,7 +366,12 @@ def collect_deployment_metrics(apps_api, timestamp):
         namespace = deployment.metadata.namespace
         name = deployment.metadata.name
 
-        entity_id = f"deployment:{namespace}:{name}"
+        deployment_uid = getattr(deployment.metadata, "uid", None)
+        entity_id = (
+            f"deployment:{namespace}:{deployment_uid}"
+            if deployment_uid
+            else f"deployment:{namespace}:{name}"
+        )
 
         spec = deployment.spec
         status = deployment.status

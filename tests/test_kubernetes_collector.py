@@ -27,7 +27,8 @@ def make_condition(condition_type, status):
 def make_node():
     return SimpleNamespace(
         metadata=SimpleNamespace(
-            name="test-node"
+            name="test-node",
+            uid="node-uid-001"
         ),
         status=SimpleNamespace(
             conditions=[
@@ -52,7 +53,8 @@ def make_pod():
     return SimpleNamespace(
         metadata=SimpleNamespace(
             name="test-pod",
-            namespace="default"
+            namespace="default",
+            uid="pod-uid-001"
         ),
         spec=SimpleNamespace(
             node_name="test-node"
@@ -84,7 +86,8 @@ def make_deployment():
     return SimpleNamespace(
         metadata=SimpleNamespace(
             name="test-deployment",
-            namespace="default"
+            namespace="default",
+            uid="deployment-uid-001"
         ),
         spec=SimpleNamespace(
             replicas=3
@@ -141,6 +144,7 @@ def test_node_metrics_are_collected():
     assert metrics["kubernetes_node_memory_pressure"] == 0
     assert metrics["kubernetes_node_cpu_capacity"] == 4
     assert metrics["kubernetes_node_cpu_allocatable"] == 3.5
+    assert records[0].entity_id == "node:node-uid-001"
 
 
 def test_pod_metrics_are_collected():
@@ -168,6 +172,7 @@ def test_pod_metrics_are_collected():
     assert metrics["kubernetes_pod_scheduled"] == 1
     assert metrics["kubernetes_pod_restart_count"] == 3
     assert metrics["kubernetes_pod_running_containers"] == 2
+    assert records[0].entity_id == "pod:default:pod-uid-001"
 
 
 def test_deployment_metrics_are_collected():
@@ -194,6 +199,7 @@ def test_deployment_metrics_are_collected():
     assert metrics["kubernetes_deployment_ready_replicas"] == 2
     assert metrics["kubernetes_deployment_available_replicas"] == 2
     assert metrics["kubernetes_deployment_unavailable_replicas"] == 1
+    assert records[0].entity_id == "deployment:default:deployment-uid-001"
 
 
 from kubernetes.client.exceptions import ApiException
