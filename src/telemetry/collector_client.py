@@ -12,6 +12,7 @@ from src.telemetry.telemetry_storage import (
     clear_retry_state,
     is_retry_due,
     move_batch_to_dead_letter,
+    reconcile_retry_states,
 )
 
 
@@ -243,6 +244,21 @@ def send_batch(
 def transmit_pending_batches(send_function):
 
     batches = load_pending_batches()
+
+    # Remove retry metadata for batches that no longer exist.
+    pending_batch_ids = {
+        batch["batch_id"]
+        for batch in batches
+    }
+
+    removed_count = reconcile_retry_states(
+        pending_batch_ids
+    )
+
+    if removed_count:
+        print(
+            f"\nRemoved {removed_count} stale retry state(s)."
+        )
 
     if not batches:
         print("\nNo pending batches.")

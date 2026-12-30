@@ -315,3 +315,80 @@ def test_successful_delivery_clears_retry_state(
 
     assert state["attempts"] == 0
     assert state["next_retry_at"] is None
+
+def test_reconciliation_removes_retry_state_without_pending_batch(
+    isolated_storage,
+):
+
+    telemetry_storage.update_retry_state(
+        batch_id="orphan-batch-001",
+        attempts=2,
+        next_retry_at=datetime.now(timezone.utc).isoformat(),
+        last_error="Previous server error"
+    )
+
+    assert len(telemetry_storage.load_retry_state()) == 1
+
+    removed = telemetry_storage.reconcile_retry_states(set())
+
+    assert removed == 1
+    assert telemetry_storage.load_retry_state() == []
+
+
+def test_reconciliation_preserves_retry_state_for_pending_batch(
+    isolated_storage,
+    sample_batch,
+):
+
+    telemetry_storage.enqueue_pending_batch(sample_batch)
+
+    telemetry_storage.update_retry_state(
+        batch_id=sample_batch["batch_id"],
+        attempts=2,
+        next_retry_at=datetime.now(timezone.utc).isoformat(),
+        last_error="Previous server error"
+    )
+
+    removed = telemetry_storage.reconcile_retry_states(
+        {sample_batch["batch_id"]}
+    )
+
+    assert removed == 0
+
+    state = telemetry_storage.get_retry_state(
+        sample_batch["batch_id"]
+    )
+
+    assert state["attempts"] == 2
+
+
+def test_transmission_cleans_orphan_retry_state_with_empty_queue(
+    isolated_storage,
+    monkeypatch,
+):
+
+    telemetry_storage.update_retry_state(
+        batch_id="orphan-batch-002",
+        attempts=1,
+        next_retry_at=datetime.now(timezone.utc).isoformat(),
+        last_error="Previous server error"
+    )
+
+    send_called = False
+
+    def simulated_send(batch):
+        nonlocal send_called
+        send_called = True
+        return True
+
+    monkeypatch.setattr(
+        server_collector,
+        "send_batch",
+        simulated_send
+    )
+
+    server_collector.transmit_pending_batches()
+
+    assert telemetry_storage.load_pending_batches() == []
+    assert telemetry_storage.load_retry_state() == []
+    assert send_called is False

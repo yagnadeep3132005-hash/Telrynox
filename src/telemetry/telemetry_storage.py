@@ -277,6 +277,27 @@ def clear_retry_state(batch_id: str):
 
     _save_retry_state(updated_states)
 
+def reconcile_retry_states(pending_batch_ids: set[str]) -> int:
+    """
+    Remove retry states that no longer have a pending batch.
+
+    Returns the number of stale retry states removed.
+    """
+    states = load_retry_state()
+
+    valid_states = [
+        state
+        for state in states
+        if state["batch_id"] in pending_batch_ids
+    ]
+
+    removed_count = len(states) - len(valid_states)
+
+    if removed_count:
+        _save_retry_state(valid_states)
+
+    return removed_count
+
 
 def is_retry_due(batch_id: str) -> bool:
 
