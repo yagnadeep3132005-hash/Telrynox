@@ -375,6 +375,11 @@ def transmit_pending_batches():
 
 def run_collector(collection_interval=5):
 
+    if collection_interval <= 0:
+        raise ValueError(
+            "Collection interval must be greater than zero."
+        )
+
     print("TELRYNOX CONTINUOUS SERVER MONITORING")
     print("Collector authentication enabled.")
     print("Persistent retry and dead-letter handling enabled.")

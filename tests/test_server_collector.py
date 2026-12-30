@@ -1,4 +1,4 @@
-
+import pytest
 from types import SimpleNamespace
 
 from src.telemetry import server_collector
@@ -377,3 +377,44 @@ def test_inaccessible_disk_partition_does_not_stop_collection(
         "C:\\",
         "E:\\"
     }
+
+def test_zero_collection_interval_is_rejected(monkeypatch):
+
+    def stop_collector():
+        raise RuntimeError("Collector reached collection loop")
+
+    monkeypatch.setattr(
+        server_collector,
+        "transmit_pending_batches",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        server_collector,
+        "collect_server_telemetry",
+        stop_collector
+    )
+
+    with pytest.raises(ValueError):
+        server_collector.run_collector(collection_interval=0)
+
+
+def test_negative_collection_interval_is_rejected(monkeypatch):
+
+    def stop_collector():
+        raise RuntimeError("Collector reached collection loop")
+
+    monkeypatch.setattr(
+        server_collector,
+        "transmit_pending_batches",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        server_collector,
+        "collect_server_telemetry",
+        stop_collector
+    )
+
+    with pytest.raises(ValueError):
+        server_collector.run_collector(collection_interval=-5)
