@@ -562,6 +562,7 @@ def test_docker_engine_unavailable_stops_collector(monkeypatch):
     with pytest.raises(RuntimeError):
         docker_collector.run_collector()
 
+
 def test_container_disappearing_during_reload_does_not_stop_collection(
     monkeypatch
 ):
@@ -641,4 +642,85 @@ def test_container_disappearing_during_reload_does_not_stop_collection(
     ]
 
     assert disappeared_records == []
+    assert len(healthy_records) == 10
+
+
+def test_malformed_container_statistics_do_not_stop_other_containers(
+    monkeypatch
+):
+    healthy_container = create_mock_container()
+    healthy_container.status = "running"
+    healthy_container.attrs = {"RestartCount": 0}
+    healthy_container.reload = lambda: None
+
+    healthy_container.stats = lambda stream=False: {
+        "cpu_stats": {
+            "cpu_usage": {"total_usage": 150},
+            "system_cpu_usage": 2000,
+            "online_cpus": 4
+        },
+        "precpu_stats": {
+            "cpu_usage": {"total_usage": 100},
+            "system_cpu_usage": 1000
+        },
+        "memory_stats": {
+            "usage": 500,
+            "limit": 2000
+        },
+        "networks": {},
+        "blkio_stats": {
+            "io_service_bytes_recursive": []
+        }
+    }
+
+    malformed_container = create_mock_container()
+    malformed_container.id = "malformed-container-003"
+    malformed_container.name = "malformed-container"
+    malformed_container.status = "running"
+    malformed_container.attrs = {"RestartCount": 0}
+    malformed_container.reload = lambda: None
+
+    # Simulate an invalid response from the Docker statistics API.
+    malformed_container.stats = lambda stream=False: None
+
+    mock_client = SimpleNamespace(
+        containers=SimpleNamespace(
+            list=lambda all=True: [
+                malformed_container,
+                healthy_container
+            ]
+        )
+    )
+
+    monkeypatch.setattr(
+        docker_collector,
+        "previous_network",
+        {}
+    )
+    monkeypatch.setattr(
+        docker_collector.time,
+        "monotonic",
+        lambda: 100.0
+    )
+    monkeypatch.setattr(
+        docker_collector.socket,
+        "gethostname",
+        lambda: "test-host"
+    )
+
+    records = docker_collector.collect_docker_telemetry(
+        mock_client
+    )
+
+    malformed_records = [
+        record for record in records
+        if record.entity_id == malformed_container.id
+    ]
+
+    healthy_records = [
+        record for record in records
+        if record.entity_id == healthy_container.id
+    ]
+
+    assert len(malformed_records) == 2
     assert len(healthy_records) == 10

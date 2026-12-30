@@ -504,6 +504,13 @@ def collect_docker_telemetry(client):
 
             stats = container.stats(stream=False)
 
+            if not isinstance(stats, dict):
+                print(
+                    f"Invalid Docker statistics response for "
+                    f"{container.name}. Skipping resource metrics."
+                )
+                continue
+
             telemetry_records.extend(
                 collect_cpu_metrics(
                     stats,
