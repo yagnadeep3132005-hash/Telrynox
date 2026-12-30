@@ -147,6 +147,18 @@ def send_batch(
 
         result = response.json()
 
+        # Ensure the API returned a valid JSON object.
+        if not isinstance(result, dict):
+
+            reason = "API returned an invalid acknowledgement format."
+
+            schedule_batch_retry(
+                batch=batch,
+                reason=reason,
+            )
+
+            return False
+
         # Validate API acknowledgement.
         if result.get("status") != "accepted":
 
