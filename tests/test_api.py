@@ -611,3 +611,85 @@ def test_duplicate_batch_does_not_increase_database_count(db_session):
 
     # Only one record should have been inserted.
     assert count_after == count_before + 1
+
+# --------------------------------------------------
+# 15. All infrastructure collectors: positive ingestion
+# --------------------------------------------------
+
+def test_all_infrastructure_collectors_can_ingest_telemetry(db_session):
+
+    collectors = [
+        {
+            "name": "Windows",
+            "collector_id": "windows-server-collector-001",
+            "api_key_env": "TELRYNOX_COLLECTOR_API_KEY",
+            "source_type": "server"
+        },
+        {
+            "name": "Linux",
+            "collector_id": "linux-server-collector-001",
+            "api_key_env": "TELRYNOX_LINUX_COLLECTOR_API_KEY",
+            "source_type": "server"
+        },
+        {
+            "name": "Docker",
+            "collector_id": "docker-monitor-collector-001",
+            "api_key_env": "TELRYNOX_DOCKER_COLLECTOR_API_KEY",
+            "source_type": "container"
+        },
+        {
+            "name": "Kubernetes",
+            "collector_id": "kubernetes-monitor-collector-001",
+            "api_key_env": "TELRYNOX_KUBERNETES_COLLECTOR_API_KEY",
+            "source_type": "container"
+        }
+    ]
+
+    for collector in collectors:
+
+        api_key = os.getenv(collector["api_key_env"])
+
+        assert api_key, (
+            f"{collector['name']} API key is not configured"
+        )
+
+        payload = {
+            "batch_id": str(uuid.uuid4()),
+            "collector_id": collector["collector_id"],
+            "records": [
+                {
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "source_type": collector["source_type"],
+                    "entity_id": (
+                        f"integration-audit-{collector['collector_id']}"
+                    ),
+                    "metric_name": "integration_test",
+                    "metric_value": 1.0,
+                    "unit": "count",
+                    "hostname": "integration-audit",
+                    "tags": {
+                        "environment": "testing",
+                        "purpose": "collector_integration_audit"
+                    }
+                }
+            ]
+        }
+
+        response = client.post(
+            "/telemetry/batch",
+            headers={
+                "Authorization": f"Bearer {api_key}"
+            },
+            json=payload
+        )
+
+        assert response.status_code == 200, (
+            f"{collector['name']} ingestion failed: {response.text}"
+        )
+
+        data = response.json()
+
+        assert data["status"] == "accepted"
+        assert data["collector_id"] == collector["collector_id"]
+        assert data["total_records"] == 1
+        assert data["duplicate"] is False
