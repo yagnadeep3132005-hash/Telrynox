@@ -3,7 +3,7 @@ import os
 import sys
 import time
 import socket
-
+import math
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -145,19 +145,36 @@ def collect_linux_telemetry():
 
     hostname = socket.gethostname()
 
+
     # ==========================================
     # CPU UTILIZATION
     # ==========================================
 
-    cpu_usage = psutil.cpu_percent(interval=1)
+    cpu_usage = None
+
+    try:
+        cpu_usage = psutil.cpu_percent(interval=1)
+
+    except (OSError, RuntimeError) as error:
+        print(
+            f"Unable to collect CPU utilization: {error}"
+        )
 
     # ==========================================
     # MEMORY UTILIZATION
     # ==========================================
 
-    memory = psutil.virtual_memory()
+    memory_usage = None
 
-    memory_usage = memory.percent
+    try:
+        memory = psutil.virtual_memory()
+        memory_usage = memory.percent
+
+    except (OSError, RuntimeError) as error:
+        print(
+            f"Unable to collect memory utilization: {error}"
+        )
+
 
     # ==========================================
     # COMMON TIMESTAMP
@@ -165,48 +182,58 @@ def collect_linux_telemetry():
 
     timestamp = datetime.now(timezone.utc)
 
+
     # ==========================================
     # INITIAL TELEMETRY RECORDS
     # ==========================================
 
-    telemetry_records = [
+    telemetry_records = []
 
-        TelemetryRecord(
-            timestamp=timestamp,
-            source_type="server",
-            entity_id=hostname,
-            metric_name="cpu_usage",
-            metric_value=cpu_usage,
-            unit="percent",
-            hostname=hostname
-        ),
-
-        TelemetryRecord(
-            timestamp=timestamp,
-            source_type="server",
-            entity_id=hostname,
-            metric_name="memory_usage",
-            metric_value=memory_usage,
-            unit="percent",
-            hostname=hostname
+    if cpu_usage is not None:
+        telemetry_records.append(
+            TelemetryRecord(
+                timestamp=timestamp,
+                source_type="server",
+                entity_id=hostname,
+                metric_name="cpu_usage",
+                metric_value=cpu_usage,
+                unit="percent",
+                hostname=hostname
+            )
         )
 
-    ]
+    if memory_usage is not None:
+        telemetry_records.append(
+            TelemetryRecord(
+                timestamp=timestamp,
+                source_type="server",
+                entity_id=hostname,
+                metric_name="memory_usage",
+                metric_value=memory_usage,
+                unit="percent",
+                hostname=hostname
+            )
+        )
+
 
     # ==========================================
     # DISK UTILIZATION - FILTERED PARTITIONS
     # ==========================================
 
-    for partition in psutil.disk_partitions():
+    try:
+        partitions = psutil.disk_partitions()
 
-        # Skip unsuitable filesystems.
+    except (OSError, RuntimeError) as error:
+        print(f"Unable to discover disk partitions: {error}")
+        partitions = []
+
+    for partition in partitions:
         if not should_monitor_partition(partition):
             continue
 
         mountpoint = partition.mountpoint
 
         try:
-
             disk = psutil.disk_usage(mountpoint)
 
             telemetry_records.append(
@@ -218,21 +245,15 @@ def collect_linux_telemetry():
                     metric_value=disk.percent,
                     unit="percent",
                     hostname=hostname,
-                    tags={
-                        "mountpoint": mountpoint
-                    }
+                    tags={"mountpoint": mountpoint}
                 )
             )
 
-        except (PermissionError, OSError) as error:
-
+        except (OSError, RuntimeError) as error:
             print(
-                f"Unable to collect disk usage "
-                f"for {mountpoint}: {error}"
+                f"Unable to collect disk usage for "
+                f"{mountpoint}: {error}"
             )
-
-            continue
-
     # ==========================================
     # NETWORK COLLECTION
     # ==========================================
@@ -241,14 +262,45 @@ def collect_linux_telemetry():
         pernic=True
     )
 
+    # Handle unavailable network counter information.
+    if network_interfaces is None:
+        print(
+            "Warning: Network counters unavailable. "
+            "Skipping network telemetry for this collection."
+        )
+        network_interfaces = {}
+
     current_time = time.monotonic()
 
     current_network = {}
 
     for interface_name, network in network_interfaces.items():
 
+        if network is None:
+            print(
+                f"Warning: Network counters unavailable "
+                f"for interface {interface_name}. Skipping."
+            )
+            continue
+
         network_sent = network.bytes_sent
         network_received = network.bytes_recv
+
+        if (
+            not isinstance(network_sent, (int, float))
+            or isinstance(network_sent, bool)
+            or not math.isfinite(network_sent)
+            or not isinstance(network_received, (int, float))
+            or isinstance(network_received, bool)
+            or not math.isfinite(network_received)
+            or network_sent < 0
+            or network_received < 0
+        ):
+            print(
+                f"Warning: Invalid network counters for "
+                f"interface {interface_name}. Skipping."
+            )
+            continue
 
         interface_tags = {
             "interface": interface_name

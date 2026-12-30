@@ -356,3 +356,611 @@ def test_windows_9p_mount_is_excluded():
     )
 
     assert linux_collector.should_monitor_partition(partition) is False
+
+
+def test_linux_zero_elapsed_time_does_not_create_throughput(
+    monkeypatch
+):
+    network_snapshots = [
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1000,
+                bytes_recv=2000
+            )
+        },
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1500,
+                bytes_recv=3000
+            )
+        }
+    ]
+
+    configure_linux_collector_mocks(
+        monkeypatch,
+        network_snapshots,
+        [100.0, 100.0]
+    )
+
+    # First observation establishes the baseline.
+    linux_collector.collect_linux_telemetry()
+
+    # Second observation occurs at the same monotonic time.
+    records = linux_collector.collect_linux_telemetry()
+
+    throughput_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_upload_bytes_per_sec",
+            "network_download_bytes_per_sec"
+        )
+    ]
+
+    assert throughput_records == []
+
+    # Cumulative network counters must still be collected.
+    cumulative_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_bytes_sent",
+            "network_bytes_received"
+        )
+    ]
+
+    assert len(cumulative_records) == 2
+
+
+def test_linux_disappeared_interface_does_not_create_stale_throughput(
+    monkeypatch
+):
+    network_snapshots = [
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1000,
+                bytes_recv=2000
+            )
+        },
+        {},
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=500,
+                bytes_recv=700
+            )
+        }
+    ]
+
+    configure_linux_collector_mocks(
+        monkeypatch,
+        network_snapshots,
+        [100.0, 105.0, 110.0]
+    )
+
+    # First observation establishes the eth0 baseline.
+    linux_collector.collect_linux_telemetry()
+
+    # Second observation: eth0 disappears.
+    linux_collector.collect_linux_telemetry()
+
+    # Third observation: eth0 returns with new counters.
+    records = linux_collector.collect_linux_telemetry()
+
+    throughput_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_upload_bytes_per_sec",
+            "network_download_bytes_per_sec"
+        )
+    ]
+
+    # The reappearing interface must establish a new baseline.
+    assert throughput_records == []
+
+    cumulative_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_bytes_sent",
+            "network_bytes_received"
+        )
+    ]
+
+    assert len(cumulative_records) == 2
+
+
+def test_linux_new_interface_establishes_its_own_baseline(
+    monkeypatch
+):
+    network_snapshots = [
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1000,
+                bytes_recv=2000
+            )
+        },
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1500,
+                bytes_recv=2500
+            ),
+            "eth1": SimpleNamespace(
+                bytes_sent=300,
+                bytes_recv=600
+            )
+        }
+    ]
+
+    configure_linux_collector_mocks(
+        monkeypatch,
+        network_snapshots,
+        [100.0, 105.0]
+    )
+
+    linux_collector.collect_linux_telemetry()
+
+    records = linux_collector.collect_linux_telemetry()
+
+    eth1_records = [
+        record for record in records
+        if record.tags.get("interface") == "eth1"
+    ]
+
+    assert len(eth1_records) == 2
+
+    assert {
+        record.metric_name for record in eth1_records
+    } == {
+        "network_bytes_sent",
+        "network_bytes_received"
+    }
+
+    assert all(
+        record.metric_value >= 0
+        for record in eth1_records
+    )
+
+
+def test_linux_missing_network_counters_do_not_crash_collection(
+    monkeypatch
+):
+    network_snapshots = [
+        None
+    ]
+
+    configure_linux_collector_mocks(
+        monkeypatch,
+        network_snapshots,
+        [100.0]
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    # CPU, memory and eligible disk metrics should still be collected.
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" in metric_names
+    assert "memory_usage" in metric_names
+    assert "disk_usage" in metric_names
+
+    # No network records should be generated without network data.
+    assert not any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+
+def test_linux_network_recovery_establishes_fresh_baseline(
+    monkeypatch
+):
+    network_snapshots = [
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=1000,
+                bytes_recv=2000
+            )
+        },
+        None,
+        {
+            "eth0": SimpleNamespace(
+                bytes_sent=5000,
+                bytes_recv=7000
+            )
+        }
+    ]
+
+    configure_linux_collector_mocks(
+        monkeypatch,
+        network_snapshots,
+        [100.0, 105.0, 110.0]
+    )
+
+    # First observation establishes the original baseline.
+    linux_collector.collect_linux_telemetry()
+
+    # Second observation: network counters unavailable.
+    linux_collector.collect_linux_telemetry()
+
+    # Third observation: network returns.
+    records = linux_collector.collect_linux_telemetry()
+
+    throughput_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_upload_bytes_per_sec",
+            "network_download_bytes_per_sec"
+        )
+    ]
+
+    # A fresh baseline must be established first.
+    assert throughput_records == []
+
+    cumulative_records = [
+        record for record in records
+        if record.metric_name in (
+            "network_bytes_sent",
+            "network_bytes_received"
+        )
+    ]
+
+    assert len(cumulative_records) == 2
+
+
+def test_linux_cpu_failure_does_not_stop_other_collection(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    def failing_cpu_collection(interval):
+        raise OSError("CPU information unavailable")
+
+    monkeypatch.setattr(
+        linux_collector.psutil,
+        "cpu_percent",
+        failing_cpu_collection
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" not in metric_names
+    assert "memory_usage" in metric_names
+    assert "disk_usage" in metric_names
+
+    assert any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+
+def test_linux_memory_failure_does_not_stop_other_collection(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    def failing_memory_collection():
+        raise OSError("Memory information unavailable")
+
+    monkeypatch.setattr(
+        linux_collector.psutil,
+        "virtual_memory",
+        failing_memory_collection
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" in metric_names
+    assert "memory_usage" not in metric_names
+    assert "disk_usage" in metric_names
+
+    assert any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+def test_linux_disk_partition_failure_does_not_stop_other_collection(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    def failing_disk_partitions():
+        raise OSError("Disk partition information unavailable")
+
+    monkeypatch.setattr(
+        linux_collector.psutil,
+        "disk_partitions",
+        failing_disk_partitions
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" in metric_names
+    assert "memory_usage" in metric_names
+    assert "disk_usage" not in metric_names
+
+    assert any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+def test_linux_disk_recovery_after_temporary_failure(monkeypatch):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=1000,
+                    bytes_recv=2000
+                )
+            },
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=2000,
+                    bytes_recv=4000
+                )
+            }
+        ],
+        [100.0, 100.0]
+    )
+
+    disk_available = False
+
+    def mock_disk_partitions():
+        if not disk_available:
+            raise OSError("Temporary disk discovery failure")
+
+        return [
+            SimpleNamespace(
+                device="/dev/sda1",
+                mountpoint="/",
+                fstype="ext4",
+                opts="rw,relatime"
+            )
+        ]
+
+    monkeypatch.setattr(
+        linux_collector.psutil,
+        "disk_partitions",
+        mock_disk_partitions
+    )
+
+    # First collection: disk discovery fails.
+    first_records = linux_collector.collect_linux_telemetry()
+
+    assert not any(
+        record.metric_name == "disk_usage"
+        for record in first_records
+    )
+
+    # Disk becomes available again.
+    disk_available = True
+
+    # Second collection: disk telemetry should recover.
+    second_records = linux_collector.collect_linux_telemetry()
+
+    assert any(
+        record.metric_name == "disk_usage"
+        for record in second_records
+    )
+
+def test_linux_invalid_network_interface_does_not_stop_other_interfaces(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": None,
+                "eth1": SimpleNamespace(
+                    bytes_sent=2000,
+                    bytes_recv=4000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" in metric_names
+    assert "memory_usage" in metric_names
+    assert "disk_usage" in metric_names
+
+    assert any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+def test_linux_network_interface_recovers_after_invalid_data(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": None
+            },
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=2000,
+                    bytes_recv=4000
+                )
+            }
+        ],
+        [100.0, 100.0]
+    )
+
+    first_records = linux_collector.collect_linux_telemetry()
+
+    assert not any(
+        record.metric_name.startswith("network_")
+        for record in first_records
+    )
+
+    second_records = linux_collector.collect_linux_telemetry()
+
+    assert any(
+        record.metric_name.startswith("network_")
+        for record in second_records
+    )
+
+def test_linux_invalid_network_counter_does_not_stop_collection(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=None,
+                    bytes_recv=2000
+                ),
+                "eth1": SimpleNamespace(
+                    bytes_sent=3000,
+                    bytes_recv=4000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    metric_names = {
+        record.metric_name for record in records
+    }
+
+    assert "cpu_usage" in metric_names
+    assert "memory_usage" in metric_names
+    assert "disk_usage" in metric_names
+
+    assert any(
+        name.startswith("network_")
+        for name in metric_names
+    )
+
+def test_linux_network_counter_recovers_after_invalid_value(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=None,
+                    bytes_recv=2000
+                )
+            },
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=3000,
+                    bytes_recv=4000
+                )
+            }
+        ],
+        [100.0, 100.0]
+    )
+
+    first_records = linux_collector.collect_linux_telemetry()
+
+    assert not any(
+        record.metric_name.startswith("network_")
+        for record in first_records
+    )
+
+    second_records = linux_collector.collect_linux_telemetry()
+
+    assert any(
+        record.metric_name.startswith("network_")
+        for record in second_records
+    )
+
+def test_linux_non_finite_and_negative_network_counters_are_skipped(
+    monkeypatch
+):
+    configure_linux_collector_mocks(
+        monkeypatch,
+        [
+            {
+                "eth0": SimpleNamespace(
+                    bytes_sent=float("nan"),
+                    bytes_recv=2000
+                ),
+                "eth1": SimpleNamespace(
+                    bytes_sent=3000,
+                    bytes_recv=float("inf")
+                ),
+                "eth2": SimpleNamespace(
+                    bytes_sent=-100,
+                    bytes_recv=4000
+                ),
+                "eth3": SimpleNamespace(
+                    bytes_sent=5000,
+                    bytes_recv=6000
+                )
+            }
+        ],
+        [100.0]
+    )
+
+    records = linux_collector.collect_linux_telemetry()
+
+    network_records = [
+        record for record in records
+        if record.metric_name.startswith("network_")
+    ]
+
+    interfaces = {
+        record.tags["interface"]
+        for record in network_records
+    }
+
+    assert interfaces == {"eth3"}
+    assert len(network_records) == 2
