@@ -16,3 +16,9 @@ PyJWT
 email-validator
 alembic==1.20.1
 psutil==7.2.2
+
+# Cloud provider integrations
+boto3==1.45.11
+azure-identity==1.27.1
+azure-monitor-querymetrics==1.0.0
+google-cloud-monitoring==2.32.0
