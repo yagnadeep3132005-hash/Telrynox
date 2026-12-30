@@ -1,6 +1,6 @@
 
 from types import SimpleNamespace
-
+import pytest
 from src.telemetry import linux_collector
 
 
@@ -964,3 +964,39 @@ def test_linux_non_finite_and_negative_network_counters_are_skipped(
 
     assert interfaces == {"eth3"}
     assert len(network_records) == 2
+
+def test_missing_api_key_stops_collector(monkeypatch):
+    monkeypatch.setattr(
+        linux_collector,
+        "API_KEY",
+        ""
+    )
+
+    with pytest.raises(RuntimeError):
+        linux_collector.run_collector()
+
+
+def test_invalid_collection_interval_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        linux_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    with pytest.raises(ValueError):
+        linux_collector.run_collector(
+            collection_interval=0
+        )
+
+
+def test_negative_collection_interval_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        linux_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    with pytest.raises(ValueError):
+        linux_collector.run_collector(
+            collection_interval=-5
+        )

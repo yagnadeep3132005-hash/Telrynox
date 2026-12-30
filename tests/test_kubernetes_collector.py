@@ -1,7 +1,7 @@
 
 from datetime import datetime, timezone
 from types import SimpleNamespace
-
+import pytest
 from src.telemetry.kubernetes_collector import (
     create_record,
     collect_node_metrics,
@@ -9,7 +9,7 @@ from src.telemetry.kubernetes_collector import (
     collect_deployment_metrics,
     collect_kubernetes_telemetry,
 )
-
+from src.telemetry import kubernetes_collector
 
 TEST_TIMESTAMP = datetime(
     2026, 12, 30, 12, 0, 0,
@@ -353,3 +353,56 @@ def test_kubernetes_api_error_is_propagated():
 
     except ApiException as error:
         assert error.status == 500
+
+def test_missing_api_key_stops_collector(monkeypatch):
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        ""
+    )
+
+    with pytest.raises(RuntimeError):
+        kubernetes_collector.run_collector()
+
+
+def test_empty_collector_id_stops_collector(monkeypatch):
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "COLLECTOR_ID",
+        "   "
+    )
+
+    with pytest.raises(RuntimeError):
+        kubernetes_collector.run_collector()
+
+
+def test_invalid_collection_interval_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    with pytest.raises(ValueError):
+        kubernetes_collector.run_collector(
+            collection_interval=0
+        )
+
+
+def test_negative_collection_interval_is_rejected(monkeypatch):
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    with pytest.raises(ValueError):
+        kubernetes_collector.run_collector(
+            collection_interval=-5
+        )
