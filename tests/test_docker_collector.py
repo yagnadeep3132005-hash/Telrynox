@@ -762,3 +762,59 @@ def test_invalid_memory_values_are_skipped(
     )
 
     assert records == []
+
+@pytest.mark.parametrize(
+    "stats",
+    [
+        {},
+        {"cpu_stats": None},
+        {"cpu_stats": []},
+        {"cpu_stats": {"cpu_usage": None}},
+        {"cpu_stats": {"cpu_usage": []}},
+        {
+            "cpu_stats": {
+                "cpu_usage": {"total_usage": "invalid"},
+                "system_cpu_usage": 2000,
+                "online_cpus": 4,
+            },
+            "precpu_stats": {
+                "cpu_usage": {"total_usage": 100},
+                "system_cpu_usage": 1000,
+            },
+        },
+        {
+            "cpu_stats": {
+                "cpu_usage": {"total_usage": float("nan")},
+                "system_cpu_usage": 2000,
+                "online_cpus": 4,
+            },
+            "precpu_stats": {
+                "cpu_usage": {"total_usage": 100},
+                "system_cpu_usage": 1000,
+            },
+        },
+        {
+            "cpu_stats": {
+                "cpu_usage": {"total_usage": 150},
+                "system_cpu_usage": float("inf"),
+                "online_cpus": 4,
+            },
+            "precpu_stats": {
+                "cpu_usage": {"total_usage": 100},
+                "system_cpu_usage": 1000,
+            },
+        },
+    ],
+)
+def test_malformed_cpu_statistics_are_skipped(stats):
+    container = create_mock_container()
+
+    records = docker_collector.collect_cpu_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running",
+    )
+
+    assert records == []

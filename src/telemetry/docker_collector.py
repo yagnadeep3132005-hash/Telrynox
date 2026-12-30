@@ -132,65 +132,87 @@ def collect_cpu_metrics(
     hostname,
     status
 ):
-
     records = []
 
-    cpu_stats = stats.get("cpu_stats", {})
-    precpu_stats = stats.get("precpu_stats", {})
+    if not isinstance(stats, dict):
+        return records
 
-    current_cpu = cpu_stats.get("cpu_usage", {}).get(
-        "total_usage",
-        0
-    )
+    cpu_stats = stats.get("cpu_stats")
+    precpu_stats = stats.get("precpu_stats")
 
-    previous_cpu = precpu_stats.get("cpu_usage", {}).get(
-        "total_usage",
-        0
-    )
+    if not isinstance(cpu_stats, dict):
+        return records
 
-    current_system = cpu_stats.get(
-        "system_cpu_usage",
-        0
-    )
+    if not isinstance(precpu_stats, dict):
+        return records
 
-    previous_system = precpu_stats.get(
-        "system_cpu_usage",
-        0
-    )
+    cpu_usage = cpu_stats.get("cpu_usage")
+    previous_cpu_usage = precpu_stats.get("cpu_usage")
+
+    if not isinstance(cpu_usage, dict):
+        return records
+
+    if not isinstance(previous_cpu_usage, dict):
+        return records
+
+    current_cpu = cpu_usage.get("total_usage")
+    previous_cpu = previous_cpu_usage.get("total_usage")
+
+    current_system = cpu_stats.get("system_cpu_usage")
+    previous_system = precpu_stats.get("system_cpu_usage")
+
+    values = [
+        current_cpu,
+        previous_cpu,
+        current_system,
+        previous_system
+    ]
+
+    if any(
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        for value in values
+    ):
+        return records
 
     cpu_delta = current_cpu - previous_cpu
     system_delta = current_system - previous_system
 
     online_cpus = cpu_stats.get("online_cpus")
 
-    if not online_cpus:
-        online_cpus = len(
-            cpu_stats.get("cpu_usage", {}).get(
-                "percpu_usage",
-                []
-            )
+    if online_cpus is None:
+        percpu_usage = cpu_usage.get("percpu_usage", [])
+        online_cpus = len(percpu_usage) if isinstance(percpu_usage, list) else 0
+
+    if (
+        isinstance(online_cpus, bool)
+        or not isinstance(online_cpus, int)
+        or online_cpus <= 0
+    ):
+        return records
+
+    if cpu_delta < 0 or system_delta <= 0:
+        return records
+
+    cpu_usage_percentage = (
+        cpu_delta / system_delta
+    ) * online_cpus * 100
+
+    if not math.isfinite(cpu_usage_percentage):
+        return records
+
+    records.append(
+        create_record(
+            timestamp,
+            container,
+            hostname,
+            "container_cpu_usage",
+            cpu_usage_percentage,
+            "percent",
+            status
         )
-
-    if online_cpus <= 0:
-        online_cpus = 1
-
-    if cpu_delta >= 0 and system_delta > 0:
-
-        cpu_usage = (
-            cpu_delta / system_delta
-        ) * online_cpus * 100
-
-        records.append(
-            create_record(
-                timestamp,
-                container,
-                hostname,
-                "container_cpu_usage",
-                cpu_usage,
-                "percent",
-                status
-            )
-        )
+    )
 
     return records
 
