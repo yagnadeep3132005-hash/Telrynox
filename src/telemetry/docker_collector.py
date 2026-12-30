@@ -311,22 +311,35 @@ def collect_network_metrics(
 
     current_time = time.monotonic()
 
-    networks = stats.get("networks") or {}
+    networks = stats.get("networks")
+
+    if not isinstance(networks, dict):
+        return []
 
     total_received = 0
     total_sent = 0
 
     for interface in networks.values():
 
-        total_received += interface.get(
-            "rx_bytes",
-            0
-        )
+        if not isinstance(interface, dict):
+            return []
 
-        total_sent += interface.get(
-            "tx_bytes",
-            0
-        )
+        total_received_value = interface.get("rx_bytes", 0)
+        total_sent_value = interface.get("tx_bytes", 0)
+
+        if (
+            isinstance(total_received_value, bool)
+            or not isinstance(total_received_value, int)
+            or isinstance(total_sent_value, bool)
+            or not isinstance(total_sent_value, int)
+        ):
+            return []
+
+        if total_received_value < 0 or total_sent_value < 0:
+            return []
+
+        total_received += total_received_value
+        total_sent += total_sent_value
 
     records = [
 
@@ -420,69 +433,77 @@ def collect_network_metrics(
 # ==========================================
 
 def collect_disk_metrics(
-    stats,
-    timestamp,
-    container,
-    hostname,
-    status
-):
+        stats,
+        timestamp,
+        container,
+        hostname,
+        status
+    ):
 
-    records = []
+        blkio_stats = stats.get("blkio_stats")
 
-    blkio_stats = stats.get("blkio_stats") or {}
+        if not isinstance(blkio_stats, dict):
+            return []
 
-    io_entries = (
-        blkio_stats.get("io_service_bytes_recursive")
-        or []
-    )
-
-    total_read = 0
-    total_write = 0
-
-    for entry in io_entries:
-
-        operation = str(
-            entry.get("op", "")
-        ).lower()
-
-        value = entry.get("value", 0)
-
-        if operation == "read":
-            total_read += value
-
-        elif operation == "write":
-            total_write += value
-
-    records.extend([
-
-        create_record(
-            timestamp,
-            container,
-            hostname,
-            "container_disk_read_bytes",
-            total_read,
-            "bytes",
-            status
-        ),
-
-        create_record(
-            timestamp,
-            container,
-            hostname,
-            "container_disk_write_bytes",
-            total_write,
-            "bytes",
-            status
+        io_entries = blkio_stats.get(
+            "io_service_bytes_recursive"
         )
 
-    ])
+        if not isinstance(io_entries, list):
+            return []
 
-    return records
+        total_read = 0
+        total_write = 0
+
+        for entry in io_entries:
+
+            if not isinstance(entry, dict):
+                return []
+
+            operation = entry.get("op")
+            value = entry.get("value")
+
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or value < 0
+            ):
+                return []
+
+            operation = str(operation).lower()
+
+            if operation == "read":
+                total_read += value
+
+            elif operation == "write":
+                total_write += value
+
+        return [
+            create_record(
+                timestamp,
+                container,
+                hostname,
+                "container_disk_read_bytes",
+                total_read,
+                "bytes",
+                status
+            ),
+            create_record(
+                timestamp,
+                container,
+                hostname,
+                "container_disk_write_bytes",
+                total_write,
+                "bytes",
+                status
+            )
+        ]
 
 
 # ==========================================
 # COLLECT ALL DOCKER CONTAINER TELEMETRY
 # ==========================================
+
 
 def collect_docker_telemetry(client):
 
@@ -541,51 +562,44 @@ def collect_docker_telemetry(client):
             stats = container.stats(stream=False)
 
             if not isinstance(stats, dict):
+
                 print(
                     f"Invalid Docker statistics response for "
                     f"{container.name}. Skipping resource metrics."
                 )
+
                 continue
 
-            telemetry_records.extend(
-                collect_cpu_metrics(
-                    stats,
-                    timestamp,
-                    container,
-                    hostname,
-                    status
-                )
-            )
+            # Collect each metric independently.
+            # A failure in one collector must not stop the others.
 
-            telemetry_records.extend(
-                collect_memory_metrics(
-                    stats,
-                    timestamp,
-                    container,
-                    hostname,
-                    status
-                )
-            )
+            metric_collectors = [
+                ("CPU", collect_cpu_metrics),
+                ("Memory", collect_memory_metrics),
+                ("Network", collect_network_metrics),
+                ("Disk", collect_disk_metrics),
+            ]
 
-            telemetry_records.extend(
-                collect_network_metrics(
-                    stats,
-                    timestamp,
-                    container,
-                    hostname,
-                    status
-                )
-            )
+            for metric_name, collector in metric_collectors:
 
-            telemetry_records.extend(
-                collect_disk_metrics(
-                    stats,
-                    timestamp,
-                    container,
-                    hostname,
-                    status
-                )
-            )
+                try:
+
+                    records = collector(
+                        stats,
+                        timestamp,
+                        container,
+                        hostname,
+                        status
+                    )
+
+                    telemetry_records.extend(records)
+
+                except Exception as error:
+
+                    print(
+                        f"Unable to collect {metric_name} metrics "
+                        f"for container {container.name}: {error}"
+                    )
 
         except docker.errors.DockerException as error:
 
@@ -597,6 +611,7 @@ def collect_docker_telemetry(client):
             continue
 
     return telemetry_records
+
 
 
 # ==========================================

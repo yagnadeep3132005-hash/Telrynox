@@ -818,3 +818,330 @@ def test_malformed_cpu_statistics_are_skipped(stats):
     )
 
     assert records == []
+
+@pytest.mark.parametrize(
+    "networks",
+    [
+        None,
+        [],
+        "invalid",
+        123,
+        {
+            "eth0": None
+        },
+        {
+            "eth0": []
+        },
+        {
+            "eth0": "invalid"
+        },
+    ],
+)
+def test_malformed_network_statistics_are_skipped(
+    monkeypatch,
+    networks
+):
+    container = create_mock_container()
+
+    monkeypatch.setattr(
+        docker_collector,
+        "previous_network",
+        {}
+    )
+
+    monkeypatch.setattr(
+        docker_collector.time,
+        "monotonic",
+        lambda: 100.0
+    )
+
+    stats = {
+        "networks": networks
+    }
+
+    records = docker_collector.collect_network_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    assert records == []
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        -1,
+        True,
+        "invalid",
+        12.5,
+        None,
+    ],
+)
+def test_invalid_network_counters_are_skipped(
+    monkeypatch,
+    invalid_value
+):
+    container = create_mock_container()
+
+    monkeypatch.setattr(
+        docker_collector,
+        "previous_network",
+        {}
+    )
+
+    monkeypatch.setattr(
+        docker_collector.time,
+        "monotonic",
+        lambda: 100.0
+    )
+
+    stats = {
+        "networks": {
+            "eth0": {
+                "rx_bytes": 1000,
+                "tx_bytes": 2000,
+            },
+            "eth1": {
+                "rx_bytes": invalid_value,
+                "tx_bytes": 3000,
+            },
+        }
+    }
+
+    records = docker_collector.collect_network_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    assert records == []
+
+def test_network_throughput_recovers_after_counter_reset(
+    monkeypatch
+):
+    container = create_mock_container()
+
+    monkeypatch.setattr(
+        docker_collector,
+        "previous_network",
+        {}
+    )
+
+    times = iter([100.0, 105.0, 110.0])
+
+    monkeypatch.setattr(
+        docker_collector.time,
+        "monotonic",
+        lambda: next(times)
+    )
+
+    def collect(received, sent):
+        stats = {
+            "networks": {
+                "eth0": {
+                    "rx_bytes": received,
+                    "tx_bytes": sent,
+                }
+            }
+        }
+
+        return docker_collector.collect_network_metrics(
+            stats,
+            TEST_TIMESTAMP,
+            container,
+            "test-host",
+            "running"
+        )
+
+    # First observation establishes the baseline.
+    first_records = collect(1000, 2000)
+
+    # Counter reset: throughput should not be calculated.
+    reset_records = collect(100, 200)
+
+    # Counters increase again: throughput should recover.
+    recovered_records = collect(300, 500)
+
+    assert len(first_records) == 2
+    assert len(reset_records) == 2
+    assert len(recovered_records) == 4
+
+    metrics = {
+        record.metric_name: record.metric_value
+        for record in recovered_records
+    }
+
+    assert metrics[
+        "container_network_receive_bytes_per_sec"
+    ] == 40
+
+    assert metrics[
+        "container_network_transmit_bytes_per_sec"
+    ] == 60
+
+@pytest.mark.parametrize(
+    "blkio_stats",
+    [
+        None,
+        [],
+        "invalid",
+        123,
+        {"io_service_bytes_recursive": None},
+        {"io_service_bytes_recursive": "invalid"},
+        {"io_service_bytes_recursive": 123},
+        {"io_service_bytes_recursive": [None]},
+        {"io_service_bytes_recursive": ["invalid"]},
+        {"io_service_bytes_recursive": [123]},
+    ],
+)
+def test_malformed_disk_statistics_are_skipped(
+    blkio_stats
+):
+    container = create_mock_container()
+
+    stats = {
+        "blkio_stats": blkio_stats
+    }
+
+    records = docker_collector.collect_disk_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    assert records == []
+
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        -1,
+        True,
+        "invalid",
+        12.5,
+        None,
+    ],
+)
+def test_invalid_disk_counters_are_skipped(
+    invalid_value
+):
+    container = create_mock_container()
+
+    stats = {
+        "blkio_stats": {
+            "io_service_bytes_recursive": [
+                {"op": "Read", "value": 5000},
+                {"op": "Write", "value": invalid_value},
+            ]
+        }
+    }
+
+    records = docker_collector.collect_disk_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    assert records == []
+
+def test_unknown_disk_operations_are_ignored():
+    container = create_mock_container()
+
+    stats = {
+        "blkio_stats": {
+            "io_service_bytes_recursive": [
+                {"op": "Read", "value": 5000},
+                {"op": "Write", "value": 3000},
+                {"op": "Sync", "value": 2000},
+                {"op": "Discard", "value": 1000},
+            ]
+        }
+    }
+
+    records = docker_collector.collect_disk_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    metrics = {
+        record.metric_name: record.metric_value
+        for record in records
+    }
+
+    assert metrics["container_disk_read_bytes"] == 5000
+    assert metrics["container_disk_write_bytes"] == 3000
+
+def test_cpu_failure_does_not_stop_other_metric_collection(
+    monkeypatch
+):
+    container = create_mock_container()
+    container.status = "running"
+    container.attrs = {"RestartCount": 0}
+    container.reload = lambda: None
+
+    container.stats = lambda stream=False: {
+        "memory_stats": {
+            "usage": 500,
+            "limit": 2000,
+        },
+        "networks": {
+            "eth0": {
+                "rx_bytes": 1000,
+                "tx_bytes": 2000,
+            }
+        },
+        "blkio_stats": {
+            "io_service_bytes_recursive": [
+                {"op": "Read", "value": 5000},
+                {"op": "Write", "value": 3000},
+            ]
+        },
+    }
+
+    def failing_cpu_collector(*args, **kwargs):
+        raise ValueError("Simulated CPU collection failure")
+
+    monkeypatch.setattr(
+        docker_collector,
+        "collect_cpu_metrics",
+        failing_cpu_collector,
+    )
+
+    monkeypatch.setattr(
+        docker_collector,
+        "previous_network",
+        {},
+    )
+
+    mock_client = SimpleNamespace(
+        containers=SimpleNamespace(
+            list=lambda all=True: [container]
+        )
+    )
+
+    records = docker_collector.collect_docker_telemetry(
+        mock_client
+    )
+
+    metric_names = {
+        record.metric_name
+        for record in records
+    }
+
+    assert "container_running" in metric_names
+    assert "container_restart_count" in metric_names
+    assert "container_memory_usage" in metric_names
+    assert "container_disk_read_bytes" in metric_names
+    assert "container_disk_write_bytes" in metric_names
+
+    assert "container_cpu_usage" not in metric_names
