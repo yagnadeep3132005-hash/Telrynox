@@ -3,7 +3,7 @@ import os
 import sys
 import time
 import socket
-
+import math
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -215,6 +215,20 @@ def collect_memory_metrics(
     memory_limit = memory_stats.get("limit")
 
     if memory_usage is None or memory_limit is None:
+        return records
+
+    if (
+        isinstance(memory_usage, bool)
+        or not isinstance(memory_usage, (int, float))
+        or isinstance(memory_limit, bool)
+        or not isinstance(memory_limit, (int, float))
+    ):
+        return records
+
+    if (
+        not math.isfinite(memory_usage)
+        or not math.isfinite(memory_limit)
+    ):
         return records
 
     if memory_usage < 0 or memory_limit <= 0:

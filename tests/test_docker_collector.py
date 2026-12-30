@@ -724,3 +724,41 @@ def test_malformed_container_statistics_do_not_stop_other_containers(
 
     assert len(malformed_records) == 2
     assert len(healthy_records) == 10
+
+@pytest.mark.parametrize(
+    "memory_usage, memory_limit",
+    [
+        (float("nan"), 2000),
+        (float("inf"), 2000),
+        (float("-inf"), 2000),
+        (500, float("nan")),
+        (500, float("inf")),
+        (500, float("-inf")),
+        ("invalid", 2000),
+        (500, "invalid"),
+        (True, 2000),
+        (500, False),
+    ]
+)
+def test_invalid_memory_values_are_skipped(
+    memory_usage,
+    memory_limit
+):
+    container = create_mock_container()
+
+    stats = {
+        "memory_stats": {
+            "usage": memory_usage,
+            "limit": memory_limit
+        }
+    }
+
+    records = docker_collector.collect_memory_metrics(
+        stats,
+        TEST_TIMESTAMP,
+        container,
+        "test-host",
+        "running"
+    )
+
+    assert records == []
