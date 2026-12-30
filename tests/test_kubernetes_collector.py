@@ -406,3 +406,187 @@ def test_negative_collection_interval_is_rejected(monkeypatch):
         kubernetes_collector.run_collector(
             collection_interval=-5
         )
+
+
+def test_kubernetes_clients_close_after_collector_stops(monkeypatch):
+
+    closed_clients = []
+
+    class MockApiClient:
+
+        def close(self):
+            closed_clients.append(True)
+
+    class MockCoreApi:
+
+        api_client = MockApiClient()
+
+        def list_node(self):
+            return None
+
+    class MockAppsApi:
+
+        api_client = MockApiClient()
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.config,
+        "load_kube_config",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "CoreV1Api",
+        MockCoreApi
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "AppsV1Api",
+        MockAppsApi
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "transmit_pending_kubernetes_batches",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "collect_kubernetes_telemetry",
+        lambda core_api, apps_api: []
+    )
+
+    def stop_collector(interval):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        kubernetes_collector.time,
+        "sleep",
+        stop_collector
+    )
+
+    kubernetes_collector.run_collector()
+
+    assert len(closed_clients) == 2
+
+
+def test_kubernetes_clients_close_after_startup_failure(monkeypatch):
+
+    closed_clients = []
+
+    class MockApiClient:
+
+        def close(self):
+            closed_clients.append(True)
+
+    class MockCoreApi:
+
+        api_client = MockApiClient()
+
+        def list_node(self):
+            raise kubernetes_collector.ApiException(
+                status=500,
+                reason="Test connection failure"
+            )
+
+    class MockAppsApi:
+
+        api_client = MockApiClient()
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.config,
+        "load_kube_config",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "CoreV1Api",
+        MockCoreApi
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "AppsV1Api",
+        MockAppsApi
+    )
+
+    with pytest.raises(RuntimeError):
+        kubernetes_collector.run_collector()
+
+    assert len(closed_clients) == 2
+
+def test_kubernetes_clients_close_after_runtime_failure(monkeypatch):
+
+    closed_clients = []
+
+    class MockApiClient:
+
+        def close(self):
+            closed_clients.append(True)
+
+    class MockCoreApi:
+
+        api_client = MockApiClient()
+
+        def list_node(self):
+            return None
+
+    class MockAppsApi:
+
+        api_client = MockApiClient()
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "API_KEY",
+        "test-api-key"
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.config,
+        "load_kube_config",
+        lambda: None
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "CoreV1Api",
+        MockCoreApi
+    )
+
+    monkeypatch.setattr(
+        kubernetes_collector.client,
+        "AppsV1Api",
+        MockAppsApi
+    )
+
+    def raise_runtime_error():
+        raise RuntimeError("Unexpected transmission failure")
+
+    monkeypatch.setattr(
+        kubernetes_collector,
+        "transmit_pending_kubernetes_batches",
+        raise_runtime_error
+    )
+
+    with pytest.raises(
+        RuntimeError,
+        match="Unexpected transmission failure"
+    ):
+        kubernetes_collector.run_collector()
+
+    assert len(closed_clients) == 2

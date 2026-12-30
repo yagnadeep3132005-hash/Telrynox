@@ -446,6 +446,21 @@ def send_kubernetes_batch(batch):
         headers=HEADERS
     )
 
+def close_kubernetes_clients(core_api=None, apps_api=None):
+    """Close initialized Kubernetes API clients safely."""
+
+    for api in (apps_api, core_api):
+
+        if api is None:
+            continue
+
+        try:
+            api.api_client.close()
+
+        except Exception as error:
+            print(
+                f"Failed to close Kubernetes API client: {error}"
+            )
 
 # ==========================================
 # TRANSMIT PENDING BATCHES
@@ -462,10 +477,10 @@ def transmit_pending_kubernetes_batches():
 # CONTINUOUS KUBERNETES COLLECTOR
 # ==========================================
 
+
 def run_collector(collection_interval=30):
 
     if not API_KEY:
-
         raise RuntimeError(
             "Kubernetes collector API key not found. "
             "Check TELRYNOX_KUBERNETES_COLLECTOR_API_KEY "
@@ -473,102 +488,111 @@ def run_collector(collection_interval=30):
         )
 
     if not COLLECTOR_ID.strip():
-
         raise RuntimeError(
             "Kubernetes collector ID cannot be empty."
         )
 
     if collection_interval <= 0:
-
         raise ValueError(
             "Collection interval must be greater than zero."
         )
 
-    try:
-
-        config.load_kube_config()
-
-        core_api = client.CoreV1Api()
-        apps_api = client.AppsV1Api()
-
-        # Verify Kubernetes API connectivity.
-        core_api.list_node()
-
-    except (config.ConfigException, ApiException) as error:
-
-        raise RuntimeError(
-            f"Unable to connect to Kubernetes API: {error}"
-        ) from error
-
-    print("\n====================================")
-    print("TELRYNOX KUBERNETES COLLECTOR STARTED")
-    print("====================================")
-
-    print(f"Hostname: {socket.gethostname()}")
-    print(f"Collector ID: {COLLECTOR_ID}")
-    print(f"API URL: {API_URL}")
-    print(f"Collection interval: {collection_interval} seconds")
-    print(f"Storage directory: {KUBERNETES_TELEMETRY_DIR}")
+    core_api = None
+    apps_api = None
 
     try:
 
-        while True:
+        try:
+            config.load_kube_config()
 
-            transmit_pending_kubernetes_batches()
+            core_api = client.CoreV1Api()
+            apps_api = client.AppsV1Api()
 
-            try:
+            # Verify Kubernetes API connectivity.
+            core_api.list_node()
 
-                records = collect_kubernetes_telemetry(
-                    core_api,
-                    apps_api
-                )
+        except (config.ConfigException, ApiException) as error:
 
-            except ApiException as error:
+            raise RuntimeError(
+                f"Unable to connect to Kubernetes API: {error}"
+            ) from error
+
+        print("\n====================================")
+        print("TELRYNOX KUBERNETES COLLECTOR STARTED")
+        print("====================================")
+
+        print(f"Hostname: {socket.gethostname()}")
+        print(f"Collector ID: {COLLECTOR_ID}")
+        print(f"API URL: {API_URL}")
+        print(f"Collection interval: {collection_interval} seconds")
+        print(f"Storage directory: {KUBERNETES_TELEMETRY_DIR}")
+
+        try:
+
+            while True:
+
+                transmit_pending_kubernetes_batches()
+
+                try:
+
+                    records = collect_kubernetes_telemetry(
+                        core_api,
+                        apps_api
+                    )
+
+                except ApiException as error:
+
+                    print(
+                        f"Kubernetes API collection failed: {error}"
+                    )
+
+                    time.sleep(collection_interval)
+                    continue
+
+                if records:
+
+                    telemetry_storage.save_telemetry(records)
+
+                    batch = collector_client.create_telemetry_batch(
+                        records=records,
+                        collector_id=COLLECTOR_ID
+                    )
+
+                    telemetry_storage.enqueue_pending_batch(batch)
+
+                    transmit_pending_kubernetes_batches()
+
+                    print(
+                        f"Collected {len(records)} Kubernetes records."
+                    )
+
+                else:
+                    print(
+                        "No Kubernetes telemetry records collected."
+                    )
 
                 print(
-                    f"Kubernetes API collection failed: {error}"
+                    f"\nNext collection in "
+                    f"{collection_interval} seconds."
                 )
 
                 time.sleep(collection_interval)
 
-                continue
+        except KeyboardInterrupt:
 
-            if records:
-
-                telemetry_storage.save_telemetry(records)
-
-                batch = collector_client.create_telemetry_batch(
-                    records=records,
-                    collector_id=COLLECTOR_ID
-                )
-
-                telemetry_storage.enqueue_pending_batch(batch)
-
-                transmit_pending_kubernetes_batches()
-
-                print(
-                    f"Collected {len(records)} Kubernetes records."
-                )
-
-            else:
-
-                print("No Kubernetes telemetry records collected.")
+            print("\nKubernetes collector stopped by user.")
 
             print(
-                f"\nNext collection in {collection_interval} seconds."
+                "Unacknowledged batches remain in the "
+                "persistent pending queue."
             )
 
-            time.sleep(collection_interval)
+    finally:
 
-    except KeyboardInterrupt:
-
-        print("\nKubernetes collector stopped by user.")
-
-        print(
-            "Unacknowledged batches remain in the "
-            "persistent pending queue."
+        close_kubernetes_clients(
+            core_api=core_api,
+            apps_api=apps_api
         )
-
 
 # ==========================================
 # APPLICATION ENTRY POINT
