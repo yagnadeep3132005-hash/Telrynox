@@ -35,14 +35,18 @@ def configure_linux_collector_mocks(
         lambda: SimpleNamespace(percent=60.0)
     )
 
-    monkeypatch.setattr(
-        linux_collector.psutil,
-        "disk_partitions",
-        lambda: [
-            SimpleNamespace(mountpoint="/"),
-            SimpleNamespace(mountpoint="/home"),
-        ]
-    )
+    monkeypatch.setattr(linux_collector.psutil, "disk_partitions", lambda: [
+        SimpleNamespace(
+            mountpoint="/",
+            fstype="ext4",
+            opts="rw,relatime"
+        ),
+        SimpleNamespace(
+            mountpoint="/home",
+            fstype="ext4",
+            opts="rw,relatime"
+        ),
+    ])
 
     disk_values = {
         "/": 45.0,
@@ -292,3 +296,63 @@ def test_linux_network_counter_reset_does_not_create_negative_throughput(
     ]
 
     assert len(network_records) == 2
+
+
+def test_writable_linux_filesystem_is_monitored():
+    partition = SimpleNamespace(
+        mountpoint="/",
+        fstype="ext4",
+        opts="rw,relatime"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is True
+
+
+def test_read_only_filesystem_is_excluded():
+    partition = SimpleNamespace(
+        mountpoint="/system",
+        fstype="ext4",
+        opts="ro,relatime"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is False
+
+
+def test_temporary_filesystem_is_excluded():
+    partition = SimpleNamespace(
+        mountpoint="/run",
+        fstype="tmpfs",
+        opts="rw,nosuid"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is False
+
+
+def test_overlay_filesystem_is_excluded():
+    partition = SimpleNamespace(
+        mountpoint="/overlay",
+        fstype="overlay",
+        opts="rw,relatime"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is False
+
+
+def test_iso_filesystem_is_excluded():
+    partition = SimpleNamespace(
+        mountpoint="/mnt/docker",
+        fstype="iso9660",
+        opts="ro,relatime"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is False
+
+
+def test_windows_9p_mount_is_excluded():
+    partition = SimpleNamespace(
+        mountpoint="/mnt/c",
+        fstype="9p",
+        opts="rw,relatime"
+    )
+
+    assert linux_collector.should_monitor_partition(partition) is False

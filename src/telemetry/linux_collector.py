@@ -56,8 +56,6 @@ COLLECTOR_ID = os.getenv(
 
 API_KEY = os.getenv("TELRYNOX_LINUX_COLLECTOR_API_KEY")
 
-
-
 if not COLLECTOR_ID.strip():
     raise RuntimeError(
         "Linux collector ID cannot be empty."
@@ -75,6 +73,59 @@ HEADERS = {
 from src.telemetry.schemas import TelemetryRecord
 from src.telemetry import collector_client
 from src.telemetry import telemetry_storage
+
+
+# ==========================================
+# FILESYSTEM FILTERING
+# ==========================================
+
+EXCLUDED_FILESYSTEM_TYPES = {
+    "tmpfs",
+    "devtmpfs",
+    "overlay",
+    "iso9660",
+    "proc",
+    "sysfs",
+    "devpts",
+    "cgroup",
+    "cgroup2",
+    "rootfs",
+    "tracefs",
+    "debugfs",
+    "configfs",
+    "fusectl",
+    "mqueue",
+    "hugetlbfs",
+    "binfmt_misc",
+}
+
+
+def should_monitor_partition(partition):
+    """
+    Determine whether a filesystem should be monitored.
+
+    Excludes read-only, temporary, virtual and Windows-mounted
+    filesystems from Linux disk utilization monitoring.
+    """
+
+    filesystem_type = (
+        getattr(partition, "fstype", "") or ""
+    ).lower()
+
+    mount_options = (
+        getattr(partition, "opts", "") or ""
+    ).split(",")
+
+    if "ro" in mount_options:
+        return False
+
+    if filesystem_type in EXCLUDED_FILESYSTEM_TYPES:
+        return False
+
+    if filesystem_type == "9p":
+        return False
+
+    return True
 
 
 # ==========================================
@@ -142,12 +193,15 @@ def collect_linux_telemetry():
 
     ]
 
-
     # ==========================================
-    # DISK UTILIZATION - ALL PARTITIONS
+    # DISK UTILIZATION - FILTERED PARTITIONS
     # ==========================================
 
     for partition in psutil.disk_partitions():
+
+        # Skip unsuitable filesystems.
+        if not should_monitor_partition(partition):
+            continue
 
         mountpoint = partition.mountpoint
 
@@ -178,7 +232,6 @@ def collect_linux_telemetry():
             )
 
             continue
-
 
     # ==========================================
     # NETWORK COLLECTION
@@ -317,6 +370,7 @@ def collect_linux_telemetry():
     previous_network = current_network
 
     return telemetry_records
+
 
 # ==========================================
 # SEND ONE LINUX TELEMETRY BATCH
