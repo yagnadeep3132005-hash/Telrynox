@@ -149,3 +149,94 @@ def test_rejects_empty_resource_id():
 
     with pytest.raises(ValueError, match="resource ID cannot be empty"):
         adapter.collect_vm_metrics(" ")
+
+
+def test_records_are_sorted_chronologically():
+    from datetime import timedelta
+
+    first_timestamp = datetime(
+        2026, 12, 30, 12, 0, tzinfo=timezone.utc
+    )
+    second_timestamp = first_timestamp + timedelta(minutes=5)
+
+    metric = SimpleNamespace(
+        name="Percentage CPU",
+        timeseries=[
+            SimpleNamespace(
+                data=[
+                    SimpleNamespace(
+                        average=50,
+                        total=0,
+                        timestamp=second_timestamp,
+                    ),
+                    SimpleNamespace(
+                        average=25,
+                        total=0,
+                        timestamp=first_timestamp,
+                    ),
+                ]
+            )
+        ],
+    )
+
+    adapter = AzureMonitorAdapter(
+        make_client([metric]),
+        "centralindia",
+    )
+
+    records = adapter.collect_vm_metrics("/subscriptions/test/vm")
+
+    timestamps = [record.timestamp for record in records]
+
+    assert timestamps == sorted(timestamps)
+    assert len(records) == 2
+
+
+def test_naive_timestamps_are_normalized_to_utc():
+    naive_timestamp = datetime(2026, 12, 30, 12, 0)
+
+    metric = make_metric(
+        "Percentage CPU",
+        average=42,
+        timestamp=naive_timestamp,
+    )
+
+    adapter = AzureMonitorAdapter(
+        make_client([metric]),
+        "centralindia",
+    )
+
+    records = adapter.collect_vm_metrics("/subscriptions/test/vm")
+
+    assert len(records) == 1
+    assert records[0].timestamp.tzinfo == timezone.utc
+
+
+def test_malformed_response_sections_are_ignored():
+    client = Mock()
+    client.query_resources.return_value = [
+        SimpleNamespace(metrics=None),
+        SimpleNamespace(),
+        SimpleNamespace(metrics=[
+            SimpleNamespace(
+                name="Percentage CPU",
+                timeseries=None,
+            )
+        ]),
+    ]
+
+    adapter = AzureMonitorAdapter(client, "centralindia")
+
+    records = adapter.collect_vm_metrics("/subscriptions/test/vm")
+
+    assert records == []
+
+
+def test_non_string_resource_id_is_rejected():
+    adapter = AzureMonitorAdapter(
+        make_client([]),
+        "centralindia",
+    )
+
+    with pytest.raises(ValueError, match="resource ID cannot be empty"):
+        adapter.collect_vm_metrics(None)

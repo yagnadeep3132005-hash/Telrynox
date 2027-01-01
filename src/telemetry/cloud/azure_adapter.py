@@ -50,16 +50,18 @@ class AzureMonitorAdapter:
         if metrics_client is None:
             raise ValueError("Azure MetricsClient is required.")
 
-        if not region_name or not region_name.strip():
+        if not isinstance(region_name, str) or not region_name.strip():
             raise ValueError("Azure region cannot be empty.")
 
         self.client = metrics_client
-        self.region_name = region_name
+        self.region_name = region_name.strip()
 
     def collect_vm_metrics(self, resource_id):
 
-        if not resource_id or not resource_id.strip():
+        if not isinstance(resource_id, str) or not resource_id.strip():
             raise ValueError("Azure resource ID cannot be empty.")
+
+        resource_id = resource_id.strip()
 
         end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(hours=1)
@@ -78,29 +80,49 @@ class AzureMonitorAdapter:
 
         records = []
 
-        for result in results:
+        for result in results or []:
 
-            if not isinstance(result.metrics, list):
+            metrics = getattr(result, "metrics", None)
+
+            if not isinstance(metrics, list):
                 continue
 
-            for metric in result.metrics:
+            for metric in metrics:
 
-                mapping = self.METRICS.get(metric.name)
+                metric_name_from_azure = getattr(
+                    metric,
+                    "name",
+                    None,
+                )
+
+                mapping = self.METRICS.get(metric_name_from_azure)
 
                 if mapping is None:
                     continue
 
                 metric_name, unit, aggregation = mapping
 
-                if not isinstance(metric.timeseries, list):
+                timeseries_list = getattr(
+                    metric,
+                    "timeseries",
+                    None,
+                )
+
+                if not isinstance(timeseries_list, list):
                     continue
 
-                for timeseries in metric.timeseries:
+                for timeseries in timeseries_list:
 
-                    if not isinstance(timeseries.data, list):
+                    datapoints = getattr(
+                        timeseries,
+                        "data",
+                        None,
+                    )
+
+                    if not isinstance(datapoints, list):
                         continue
 
-                    for datapoint in timeseries.data:
+                    for datapoint in datapoints:
 
                         value = getattr(
                             datapoint,
@@ -108,7 +130,11 @@ class AzureMonitorAdapter:
                             None,
                         )
 
-                        timestamp = datapoint.timestamp
+                        timestamp = getattr(
+                            datapoint,
+                            "timestamp",
+                            None,
+                        )
 
                         if (
                             isinstance(value, bool)
@@ -125,6 +151,10 @@ class AzureMonitorAdapter:
                             timestamp = timestamp.replace(
                                 tzinfo=timezone.utc
                             )
+                        else:
+                            timestamp = timestamp.astimezone(
+                                timezone.utc
+                            )
 
                         records.append(
                             TelemetryRecord(
@@ -139,9 +169,11 @@ class AzureMonitorAdapter:
                                     "service": "virtual_machine",
                                     "region": self.region_name,
                                     "namespace": self.METRIC_NAMESPACE,
-                                    "azure_metric": metric.name,
+                                    "azure_metric": metric_name_from_azure,
                                 },
                             )
                         )
+
+        records.sort(key=lambda record: record.timestamp)
 
         return records

@@ -1,3 +1,4 @@
+
 import math
 from datetime import datetime, timezone, timedelta
 
@@ -38,32 +39,48 @@ class AWSCloudWatchAdapter:
             "bytes",
             "Sum",
         ),
+        "EBSReadBytes": (
+            "aws_ec2_ebs_read_bytes",
+            "bytes",
+            "Sum",
+        ),
+        "EBSWriteBytes": (
+            "aws_ec2_ebs_write_bytes",
+            "bytes",
+            "Sum",
+        ),
     }
 
     def __init__(self, cloudwatch_client, region_name):
         if cloudwatch_client is None:
             raise ValueError("CloudWatch client is required.")
 
-        if not region_name or not region_name.strip():
+        if not isinstance(region_name, str) or not region_name.strip():
             raise ValueError("AWS region cannot be empty.")
 
         self.cloudwatch = cloudwatch_client
-        self.region_name = region_name
+        self.region_name = region_name.strip()
 
     def collect_instance_metrics(
         self,
         instance_id,
         period_seconds=300,
     ):
-        if not instance_id or not instance_id.strip():
+        if not isinstance(instance_id, str) or not instance_id.strip():
             raise ValueError("EC2 instance ID cannot be empty.")
 
         if (
             isinstance(period_seconds, bool)
             or not isinstance(period_seconds, int)
-            or period_seconds <= 0
+            or period_seconds < 60
+            or period_seconds % 60 != 0
         ):
-            raise ValueError("Period must be a positive integer.")
+            raise ValueError(
+                "Period must be a positive multiple of 60 seconds "
+                "and at least 60 seconds."
+            )
+
+        instance_id = instance_id.strip()
 
         end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(hours=1)
@@ -115,6 +132,8 @@ class AWSCloudWatchAdapter:
                     timestamp = timestamp.replace(
                         tzinfo=timezone.utc
                     )
+                else:
+                    timestamp = timestamp.astimezone(timezone.utc)
 
                 records.append(
                     TelemetryRecord(
@@ -133,5 +152,8 @@ class AWSCloudWatchAdapter:
                         },
                     )
                 )
+
+        # CloudWatch does not guarantee chronological ordering.
+        records.sort(key=lambda record: record.timestamp)
 
         return records

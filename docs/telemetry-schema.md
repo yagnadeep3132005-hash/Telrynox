@@ -19,8 +19,10 @@ The telemetry schema supports the following source types:
 - Container
 - Cloud
 
-The schema supports these categories, but collectors for
-all categories are not yet implemented.
+These source categories are represented by the common
+telemetry schema. Implemented collectors include Windows and Linux
+server collectors, Docker and Kubernetes collectors, website monitoring,
+and cloud provider adapters.
 
 ## 3. Telemetry Record Fields
 
@@ -142,13 +144,20 @@ Implemented:
 - Database-level collector/customer ownership enforcement.
 - Customer-scoped telemetry retrieval.
 - Batch idempotency.
-- Windows server telemetry collection.
+- Windows and Linux server telemetry collection.
+- Docker container and Kubernetes telemetry collection.
+- Website monitoring and persistent monitoring history.
+- AWS CloudWatch, Azure Monitor and Google Cloud Monitoring adapters.
+- Cloud collector orchestration and environment-based configuration.
+- Dedicated cloud telemetry storage.
+- Shared delivery, retry and dead-letter handling.
 - Telemetry quality checks and feature engineering.
 
-Planned:
+Cloud provider adapter and orchestration tests use mocked SDK responses.
+Live cloud provider connectivity has not yet been verified.
 
-- Website monitoring collector.
-- Linux infrastructure collector.
-- Docker and Kubernetes collectors.
-- Cloud infrastructure integrations.
+Remaining work:
+
+- Live cloud provider authentication and telemetry verification.
 - Additional source-specific feature pipelines.
+- Automatic integration of live telemetry with the anomaly detection engine.

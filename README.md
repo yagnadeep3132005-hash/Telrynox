@@ -5,7 +5,7 @@ Telrynox is a multi-tenant infrastructure intelligence platform designed to coll
 
 Its long-term vision is to provide a unified monitoring experience across servers, websites, containers, Kubernetes clusters, and cloud infrastructure.
 
-**Current development stage:** Website monitoring.
+**Current development stage:** Infrastructure collectors.
 
 ---
 
@@ -108,6 +108,43 @@ Collector reliability features include:
 - Retry-After handling.
 - Dead-letter storage.
 - Batch acknowledgement validation.
+
+### 4.1 Linux, Docker and Kubernetes Collectors
+
+Telrynox includes additional infrastructure collectors:
+
+- **Linux:** Collects Linux server telemetry.
+- **Docker:** Collects container-level resource telemetry.
+- **Kubernetes:** Collects cluster and workload telemetry.
+
+These collectors use the common telemetry schema and shared delivery infrastructure.
+
+The shared collector delivery layer supports persistent pending batches,
+retry scheduling, exponential backoff, HTTP Retry-After handling,
+dead-letter storage and acknowledgement validation.
+
+### 4.2 Cloud Infrastructure Integrations
+
+Telrynox includes cloud monitoring adapters for:
+
+- **AWS:** CloudWatch EC2 metrics.
+- **Azure:** Azure Monitor virtual machine metrics.
+- **Google Cloud:** Cloud Monitoring virtual machine metrics.
+
+The cloud integration includes:
+
+- Provider-specific metric collection adapters.
+- Environment-based cloud collector configuration.
+- Cloud collector registration and API-key authentication.
+- Shared telemetry batch delivery.
+- Persistent cloud telemetry storage.
+- Retry and dead-letter handling.
+
+Cloud provider authentication is separate from Telrynox collector
+API-key authentication. Live AWS, Azure and Google Cloud credentials
+and resources must be configured before real provider telemetry can
+be collected. The provider adapter tests use mocked SDK responses;
+live cloud connectivity has not yet been verified.
 
 ### 5. Backend API
 
@@ -534,6 +571,10 @@ Telrynox is under active development.
 
 The foundation and common telemetry schema stage is complete.
 
-The website monitoring stage is currently being finalised. It includes scheduled HTTP/HTTPS checks, SSL certificate monitoring, secure DNS resolution, multi-tenant monitor management, and persistent monitoring history.
+The website monitoring stage is complete. It includes scheduled HTTP/HTTPS checks, SSL certificate monitoring, secure DNS resolution, multi-tenant monitor management, and persistent monitoring history.
 
-The next development stage will introduce additional infrastructure collectors for Windows, Linux, Docker, Kubernetes and cloud integrations.
+The infrastructure collectors stage is currently being finalised. Telrynox includes Windows, Linux, Docker and Kubernetes collectors, together with AWS CloudWatch, Azure Monitor and Google Cloud Monitoring adapters.
+
+Cloud integration code and mocked provider tests are implemented. Live cloud provider authentication and telemetry collection remain subject to configuring real provider credentials and resources.
+
+Documentation review and the final Stage 3 Git checkpoint remain in progress.

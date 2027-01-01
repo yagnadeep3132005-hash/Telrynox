@@ -1,3 +1,4 @@
+
 from datetime import datetime, timedelta, timezone
 import math
 
@@ -42,15 +43,15 @@ class GCPMonitoringAdapter:
         if monitoring_client is None:
             raise ValueError("GCP Monitoring client is required.")
 
-        if not project_id or not project_id.strip():
+        if not isinstance(project_id, str) or not project_id.strip():
             raise ValueError("GCP project ID cannot be empty.")
 
-        if not region_name or not region_name.strip():
+        if not isinstance(region_name, str) or not region_name.strip():
             raise ValueError("GCP region cannot be empty.")
 
         self.client = monitoring_client
-        self.project_id = project_id
-        self.region_name = region_name
+        self.project_id = project_id.strip()
+        self.region_name = region_name.strip()
 
     def _query_time_series(
         self,
@@ -79,7 +80,9 @@ class GCPMonitoringAdapter:
                 start_time=start_time,
                 end_time=end_time,
             ),
-            "view": monitoring_v3.ListTimeSeriesRequest.TimeSeriesView.FULL,
+            "view": (
+                monitoring_v3.ListTimeSeriesRequest.TimeSeriesView.FULL
+            ),
             "aggregation": aggregation,
         }
 
@@ -106,10 +109,23 @@ class GCPMonitoringAdapter:
 
         return numeric_value
 
+    @staticmethod
+    def _normalise_timestamp(timestamp):
+
+        if not isinstance(timestamp, datetime):
+            return None
+
+        if timestamp.tzinfo is None:
+            timestamp = timestamp.replace(tzinfo=timezone.utc)
+
+        return timestamp.astimezone(timezone.utc)
+
     def collect_vm_metrics(self, instance_id):
 
-        if not instance_id or not instance_id.strip():
+        if not isinstance(instance_id, str) or not instance_id.strip():
             raise ValueError("GCP instance ID cannot be empty.")
+
+        instance_id = instance_id.strip()
 
         end_time = datetime.now(timezone.utc)
         start_time = end_time - timedelta(hours=1)
@@ -134,9 +150,14 @@ class GCPMonitoringAdapter:
                 if value is None:
                     continue
 
-                timestamp = point.interval.end_time.ToDatetime(
-                    tzinfo=timezone.utc
+                timestamp = self._normalise_timestamp(
+                    point.interval.end_time.ToDatetime(
+                        tzinfo=timezone.utc
+                    )
                 )
+
+                if timestamp is None:
+                    continue
 
                 records.append(
                     TelemetryRecord(
@@ -155,7 +176,7 @@ class GCPMonitoringAdapter:
                     )
                 )
 
-        # Query 2: Network and disk counters use sum aggregation.
+        # Query 2: Network and disk DELTA counters use sum aggregation.
         for metric_type, mapping in self.COUNTER_METRICS.items():
 
             metric_name, unit = mapping
@@ -177,9 +198,14 @@ class GCPMonitoringAdapter:
                     if value is None:
                         continue
 
-                    timestamp = point.interval.end_time.ToDatetime(
-                        tzinfo=timezone.utc
+                    timestamp = self._normalise_timestamp(
+                        point.interval.end_time.ToDatetime(
+                            tzinfo=timezone.utc
+                        )
                     )
+
+                    if timestamp is None:
+                        continue
 
                     records.append(
                         TelemetryRecord(
@@ -197,5 +223,8 @@ class GCPMonitoringAdapter:
                             },
                         )
                     )
+
+        # Ensure consistent chronological ordering.
+        records.sort(key=lambda record: record.timestamp)
 
         return records

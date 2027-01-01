@@ -199,3 +199,112 @@ def test_rejects_empty_instance_id():
 
     with pytest.raises(ValueError, match="instance ID cannot be empty"):
         adapter.collect_vm_metrics(" ")
+
+
+@pytest.mark.parametrize(
+    "project_id, region_name",
+    [
+        (None, "asia-south1"),
+        (123, "asia-south1"),
+        ("test-project", None),
+        ("test-project", 123),
+    ],
+)
+def test_rejects_non_string_project_or_region(project_id, region_name):
+    with pytest.raises(ValueError):
+        GCPMonitoringAdapter(
+            Mock(),
+            project_id,
+            region_name,
+        )
+
+
+@pytest.mark.parametrize("instance_id", [None, 123, ""])
+def test_rejects_invalid_instance_id(instance_id):
+    adapter = GCPMonitoringAdapter(
+        Mock(),
+        "test-project",
+        "asia-south1",
+    )
+
+    with pytest.raises(ValueError, match="instance ID cannot be empty"):
+        adapter.collect_vm_metrics(instance_id)
+
+
+def test_strips_whitespace_from_identifiers():
+    metric_responses = {
+        GCPMonitoringAdapter.CPU_METRIC: make_series(
+            make_point(0.5)
+        ),
+        **{
+            metric: []
+            for metric in GCPMonitoringAdapter.COUNTER_METRICS
+        },
+    }
+
+    client = make_client(metric_responses)
+
+    adapter = GCPMonitoringAdapter(
+        client,
+        " test-project ",
+        " asia-south1 ",
+    )
+
+    records = adapter.collect_vm_metrics(" 123456789 ")
+
+    assert adapter.project_id == "test-project"
+    assert adapter.region_name == "asia-south1"
+    assert records[0].entity_id == "123456789"
+
+    request = client.list_time_series.call_args_list[0].kwargs["request"]
+
+    assert request["name"] == "projects/test-project"
+    assert 'resource.labels.instance_id = "123456789"' in request["filter"]
+
+
+def test_returns_records_in_chronological_order():
+    earlier = datetime(2026, 12, 31, 9, 0, tzinfo=timezone.utc)
+    later = datetime(2026, 12, 31, 10, 0, tzinfo=timezone.utc)
+
+    class CustomTimestamp:
+        def __init__(self, timestamp):
+            self.timestamp = timestamp
+
+        def ToDatetime(self, tzinfo=None):
+            return self.timestamp
+
+    earlier_point = SimpleNamespace(
+        value=FakeValue(0.3),
+        interval=SimpleNamespace(
+            end_time=CustomTimestamp(earlier)
+        ),
+    )
+
+    later_point = SimpleNamespace(
+        value=FakeValue(0.5),
+        interval=SimpleNamespace(
+            end_time=CustomTimestamp(later)
+        ),
+    )
+
+    metric_responses = {
+        GCPMonitoringAdapter.CPU_METRIC: [
+            SimpleNamespace(points=[later_point, earlier_point])
+        ],
+        **{
+            metric: []
+            for metric in GCPMonitoringAdapter.COUNTER_METRICS
+        },
+    }
+
+    adapter = GCPMonitoringAdapter(
+        make_client(metric_responses),
+        "test-project",
+        "asia-south1",
+    )
+
+    records = adapter.collect_vm_metrics("123456789")
+
+    assert len(records) == 2
+    assert records[0].timestamp == earlier
+    assert records[1].timestamp == later

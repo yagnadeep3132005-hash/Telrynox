@@ -1,11 +1,14 @@
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+
+import pytest
+
 from src.telemetry.cloud.aws_adapter import AWSCloudWatchAdapter
 
 
 TEST_TIMESTAMP = datetime(
     2026, 12, 30, 12, 0, 0,
-    tzinfo=timezone.utc
+    tzinfo=timezone.utc,
 )
 
 
@@ -25,6 +28,8 @@ class MockCloudWatchClient:
             "NetworkOut": 3000,
             "DiskReadBytes": 8000,
             "DiskWriteBytes": 4000,
+            "EBSReadBytes": 12000,
+            "EBSWriteBytes": 9000,
         }
 
         statistic = kwargs["Statistics"][0]
@@ -52,7 +57,7 @@ def test_aws_metrics_are_converted_correctly():
         instance_id="i-test123",
     )
 
-    assert len(records) == 5
+    assert len(records) == 7
 
     metrics = {
         record.metric_name: record.metric_value
@@ -64,6 +69,8 @@ def test_aws_metrics_are_converted_correctly():
     assert metrics["aws_ec2_network_bytes_sent"] == 3000
     assert metrics["aws_ec2_disk_read_bytes"] == 8000
     assert metrics["aws_ec2_disk_write_bytes"] == 4000
+    assert metrics["aws_ec2_ebs_read_bytes"] == 12000
+    assert metrics["aws_ec2_ebs_write_bytes"] == 9000
 
     assert all(
         record.source_type == "cloud"
@@ -103,9 +110,11 @@ def test_correct_cloudwatch_statistics_are_requested():
         "NetworkOut": "Sum",
         "DiskReadBytes": "Sum",
         "DiskWriteBytes": "Sum",
+        "EBSReadBytes": "Sum",
+        "EBSWriteBytes": "Sum",
     }
 
-    assert len(client.calls) == 5
+    assert len(client.calls) == 7
 
 
 def test_invalid_datapoints_are_ignored():
@@ -165,14 +174,10 @@ def test_missing_datapoints_return_empty_records():
 
 def test_invalid_instance_id_is_rejected():
 
-    client = MockCloudWatchClient()
-
     adapter = AWSCloudWatchAdapter(
-        cloudwatch_client=client,
+        cloudwatch_client=MockCloudWatchClient(),
         region_name="ap-south-1",
     )
-
-    import pytest
 
     with pytest.raises(ValueError):
         adapter.collect_instance_metrics("")
@@ -180,21 +185,67 @@ def test_invalid_instance_id_is_rejected():
 
 def test_invalid_period_is_rejected():
 
-    import pytest
-
     adapter = AWSCloudWatchAdapter(
         cloudwatch_client=MockCloudWatchClient(),
         region_name="ap-south-1",
     )
 
-    with pytest.raises(ValueError):
-        adapter.collect_instance_metrics(
+    invalid_periods = [0, 30, 90, -60, True, 60.0]
+
+    for period in invalid_periods:
+        with pytest.raises(ValueError):
+            adapter.collect_instance_metrics(
+                "i-test123",
+                period_seconds=period,
+            )
+
+
+def test_valid_periods_are_accepted():
+
+    client = MockCloudWatchClient()
+
+    adapter = AWSCloudWatchAdapter(
+        cloudwatch_client=client,
+        region_name="ap-south-1",
+    )
+
+    for period in [60, 300, 600]:
+        records = adapter.collect_instance_metrics(
             "i-test123",
-            period_seconds=0,
+            period_seconds=period,
         )
 
-    with pytest.raises(ValueError):
-        adapter.collect_instance_metrics(
-            "i-test123",
-            period_seconds=True,
-        )
+        assert len(records) == 7
+
+
+def test_records_are_sorted_chronologically():
+
+    class UnsortedCloudWatchClient:
+
+        def get_metric_statistics(self, **kwargs):
+            statistic = kwargs["Statistics"][0]
+
+            return {
+                "Datapoints": [
+                    {
+                        statistic: 20,
+                        "Timestamp": TEST_TIMESTAMP + timedelta(minutes=5),
+                    },
+                    {
+                        statistic: 10,
+                        "Timestamp": TEST_TIMESTAMP,
+                    },
+                ]
+            }
+
+    adapter = AWSCloudWatchAdapter(
+        cloudwatch_client=UnsortedCloudWatchClient(),
+        region_name="ap-south-1",
+    )
+
+    records = adapter.collect_instance_metrics("i-test123")
+
+    timestamps = [record.timestamp for record in records]
+
+    assert timestamps == sorted(timestamps)
+    assert len(records) == 14

@@ -9,8 +9,10 @@ The current implementation includes:
 
 - Machine learning anomaly detection.
 - A unified telemetry schema.
-- Windows server telemetry collection.
-- Authenticated telemetry ingestion.
+- Windows, Linux, Docker and Kubernetes telemetry collectors.
+- AWS CloudWatch, Azure Monitor and Google Cloud Monitoring adapters.
+- Shared collector delivery, persistent storage, retry and dead-letter handling.
+- Website monitoring and authenticated telemetry ingestion.
 - Customer authentication and multi-tenant data isolation.
 - PostgreSQL storage.
 - Telemetry feature engineering.
@@ -26,10 +28,11 @@ The current implementation contains two connected but distinct processing paths.
 ### 2.1 Telemetry Collection and Processing
 
 ```text
-Windows Server
+Infrastructure Sources
       |
       v
-Windows Server Collector
+Platform Collectors
+(Windows, Linux, Docker, Kubernetes, Cloud)
       |
       v
 Persistent Batch Storage
@@ -167,7 +170,30 @@ The current collector sends telemetry to the local development API at:
 
 `http://127.0.0.1:8001/telemetry/batch`
 
-Website, Linux, Docker, Kubernetes, and cloud collectors are planned but not yet implemented.
+### 4.2 Linux, Docker and Kubernetes Collectors
+
+Telrynox includes Linux server, Docker container and Kubernetes
+telemetry collectors. These collectors use the common telemetry
+schema and shared collector delivery infrastructure.
+
+### 4.3 Cloud Infrastructure Collectors
+
+Cloud provider adapters are implemented for:
+
+- AWS CloudWatch EC2 metrics.
+- Azure Monitor virtual machine metrics.
+- Google Cloud Monitoring virtual machine metrics.
+
+The cloud collector factory configures provider clients and adapters
+from environment variables. Cloud telemetry uses dedicated persistent
+storage and the shared delivery and retry infrastructure.
+
+Provider credentials are supplied through the respective cloud SDK
+credential mechanisms. Telrynox collector API-key authentication is
+separate from cloud provider authentication.
+
+Cloud adapter and orchestration tests use mocked provider responses.
+Live AWS, Azure and Google Cloud connectivity has not yet been verified.
 
 ## 5. API Layer
 
@@ -431,12 +457,9 @@ The following capabilities remain planned.
 
 ### Infrastructure Monitoring
 
-- Website availability and performance monitoring.
-- Linux server telemetry collection.
-- Docker container monitoring.
-- Kubernetes cluster monitoring.
-- AWS, Azure, and Google Cloud integrations.
 - Application and database monitoring.
+- Live cloud provider connection and deployment verification.
+- Additional infrastructure integrations and source-specific monitoring.
 
 ### Intelligence Layer
 
