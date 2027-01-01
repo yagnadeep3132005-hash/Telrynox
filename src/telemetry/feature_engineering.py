@@ -1,4 +1,6 @@
 
+import json
+
 import pandas as pd
 
 
@@ -12,18 +14,21 @@ def check_telemetry_quality(df):
     print("\nMissing values:")
     print(df.isnull().sum())
 
-   # Convert dictionary tags into a stable string for duplicate checking.
+    # Convert dictionary tags into a stable string for duplicate checking.
     duplicate_check = df.copy()
 
     duplicate_check["tags"] = duplicate_check["tags"].apply(
-        lambda value: str(sorted(value.items()))
+        lambda value: json.dumps(value, sort_keys=True, default=str)
         if isinstance(value, dict)
         else str(value)
     )
 
+    # Include complete resource identity when checking duplicates.
     duplicate_columns = [
         "timestamp",
+        "source_type",
         "entity_id",
+        "hostname",
         "metric_name",
         "tags"
     ]
@@ -49,7 +54,7 @@ def create_telemetry_features(
     """
     Convert long-format telemetry into wide format,
     aggregate interface-level network metrics,
-    and calculate rolling statistical features.
+    and calculate source-aware rolling statistical features.
     """
 
     # 1. Validate required columns
@@ -84,12 +89,9 @@ def create_telemetry_features(
         errors="raise"
     )
 
-    # Treat missing tags consistently during duplicate validation.
-    # 4. Check duplicates without modifying original tags.
-    # Convert tags into a stable, hashable representation.
-    import json
-
+    # 4. Check duplicates using complete resource identity
     def normalize_tags(value):
+
         if isinstance(value, dict):
             return json.dumps(
                 value,
@@ -97,11 +99,13 @@ def create_telemetry_features(
                 default=str
             )
 
-        if pd.isna(value):
+        if value is None or value is pd.NA:
+            return "{}"
+
+        if isinstance(value, float) and pd.isna(value):
             return "{}"
 
         return str(value)
-
 
     duplicate_check = data.copy()
 
@@ -112,7 +116,9 @@ def create_telemetry_features(
     duplicate_rows = duplicate_check.duplicated(
         [
             "timestamp",
+            "source_type",
             "entity_id",
+            "hostname",
             "metric_name",
             "tags"
         ]
@@ -150,7 +156,8 @@ def create_telemetry_features(
                     "hostname",
                     "metric_name"
                 ],
-                as_index=False
+                as_index=False,
+                dropna=False
             )["metric_value"]
             .sum()
         )
@@ -178,28 +185,41 @@ def create_telemetry_features(
 
     wide.columns.name = None
 
-    # 8. Sort chronologically
+    # 8. Define complete telemetry resource identity
+    resource_identity = [
+        "source_type",
+        "entity_id",
+        "hostname"
+    ]
+
+    # 9. Sort observations by resource and timestamp
     wide = wide.sort_values(
-        [
-            "entity_id",
-            "timestamp"
-        ]
+        resource_identity + ["timestamp"]
     ).reset_index(drop=True)
 
-    # 9. Identify separate collection sessions
+    # 10. Identify separate collection sessions per resource
     time_gaps = (
-        wide.groupby("entity_id")["timestamp"]
+        wide.groupby(
+            resource_identity,
+            dropna=False
+        )["timestamp"]
         .diff()
         .dt.total_seconds()
     )
 
     wide["session_id"] = (
         time_gaps.gt(max_gap_seconds)
-        .groupby(wide["entity_id"])
+        .groupby(
+            [
+                wide[col]
+                for col in resource_identity
+            ],
+            dropna=False
+        )
         .cumsum()
     )
 
-    # 10. Calculate rolling statistical features
+    # 11. Calculate rolling statistical features
     metrics = [
         "cpu_usage",
         "memory_usage",
@@ -213,11 +233,9 @@ def create_telemetry_features(
         if metric in wide.columns:
 
             groups = wide.groupby(
-                [
-                    "entity_id",
-                    "session_id"
-                ],
-                sort=False
+                resource_identity + ["session_id"],
+                sort=False,
+                dropna=False
             )
 
             wide[f"{metric}_rolling_mean"] = (
@@ -238,7 +256,7 @@ def create_telemetry_features(
                 )
             )
 
-    # 11. Calculate rolling volatility
+    # 12. Calculate rolling volatility
     for metric in [
         "cpu_usage",
         "memory_usage"
@@ -247,11 +265,9 @@ def create_telemetry_features(
         if metric in wide.columns:
 
             groups = wide.groupby(
-                [
-                    "entity_id",
-                    "session_id"
-                ],
-                sort=False
+                resource_identity + ["session_id"],
+                sort=False,
+                dropna=False
             )
 
             wide[f"{metric}_rolling_std"] = (
@@ -263,7 +279,7 @@ def create_telemetry_features(
                 )
             )
 
-    # 12. Calculate changes between observations
+    # 13. Calculate changes between observations
     for metric in [
         "cpu_usage",
         "memory_usage"
@@ -272,25 +288,23 @@ def create_telemetry_features(
         if metric in wide.columns:
 
             groups = wide.groupby(
-                [
-                    "entity_id",
-                    "session_id"
-                ],
-                sort=False
+                resource_identity + ["session_id"],
+                sort=False,
+                dropna=False
             )
 
             wide[f"{metric}_change"] = (
                 groups[metric].diff()
             )
 
-    # 13. CPU spike indicator
+    # 14. CPU spike indicator
     if "cpu_usage" in wide.columns:
 
         wide["cpu_spike"] = (
             wide["cpu_usage"] >= 80
         ).astype(int)
 
-    # 14. Memory growth indicator
+    # 15. Memory growth indicator
     if "memory_usage_change" in wide.columns:
 
         wide["memory_growth"] = (

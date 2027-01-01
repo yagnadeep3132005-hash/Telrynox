@@ -208,3 +208,40 @@ def test_cpu_spike_indicator():
     features = create_telemetry_features(df)
 
     assert features["cpu_spike"].tolist() == [0, 1, 1]
+
+def test_rolling_features_are_separated_by_source_type():
+    """Different sources sharing an entity ID must have independent histories."""
+
+    df = create_sample_telemetry()
+
+    # Keep only CPU observations.
+    df = df[df["metric_name"] == "cpu_usage"].copy()
+
+    # Change the existing records into two separate sources
+    # that deliberately share the same entity ID.
+    container_records = df.copy()
+
+    container_records["source_type"] = "container"
+    container_records["metric_value"] = [90, 80, 70]
+
+    df = pd.concat(
+        [df, container_records],
+        ignore_index=True
+    )
+
+    features = create_telemetry_features(
+        df,
+        window=2
+    )
+
+    server = features[
+        features["source_type"] == "server"
+    ].sort_values("timestamp")
+
+    container = features[
+        features["source_type"] == "container"
+    ].sort_values("timestamp")
+
+    assert server["cpu_usage_rolling_mean"].tolist() == [20, 25, 35]
+
+    assert container["cpu_usage_rolling_mean"].tolist() == [90, 85, 75]
