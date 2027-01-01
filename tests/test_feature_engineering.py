@@ -245,3 +245,133 @@ def test_rolling_features_are_separated_by_source_type():
     assert server["cpu_usage_rolling_mean"].tolist() == [20, 25, 35]
 
     assert container["cpu_usage_rolling_mean"].tolist() == [90, 85, 75]
+
+
+def test_missing_hostname_does_not_split_resource_history():
+    """Missing hostname must not split one resource's time-series history."""
+
+    df = create_sample_telemetry()
+
+    # Remove hostname from some observations.
+    df.loc[df.index[:3], "hostname"] = None
+
+    features = create_telemetry_features(
+        df,
+        window=2
+    )
+
+    assert len(features) == 3
+    assert features["entity_id"].nunique() == 1
+
+    assert features["cpu_usage_rolling_mean"].tolist() == [
+        20,
+        25,
+        35
+    ]
+
+
+def test_hostname_column_is_optional():
+    """Feature engineering should work without a hostname column."""
+
+    df = create_sample_telemetry().drop(
+        columns=["hostname"]
+    )
+
+    features = create_telemetry_features(df)
+
+    assert len(features) == 3
+    assert features["entity_id"].nunique() == 1
+    assert features["hostname"].isna().all()
+
+
+def test_multiple_disk_mountpoints_are_preserved():
+    """Different mountpoints must produce separate disk features."""
+
+    df = pd.DataFrame([
+        {
+            "timestamp": "2026-12-27 10:00:00+00:00",
+            "entity_id": "test-server",
+            "source_type": "server",
+            "metric_name": "disk_usage",
+            "metric_value": 90.0,
+            "unit": "percent",
+            "hostname": "test-host",
+            "tags": {"mountpoint": "C:\\"}
+        },
+        {
+            "timestamp": "2026-12-27 10:00:00+00:00",
+            "entity_id": "test-server",
+            "source_type": "server",
+            "metric_name": "disk_usage",
+            "metric_value": 75.0,
+            "unit": "percent",
+            "hostname": "test-host",
+            "tags": {"mountpoint": "D:\\"}
+        }
+    ])
+
+    features = create_telemetry_features(df)
+
+    assert len(features) == 1
+    assert features.loc[0, r"disk_usage[C:\]"] == 90.0
+    assert features.loc[0, r"disk_usage[D:\]"] == 75.0
+
+
+def test_disk_rolling_features_are_calculated_independently():
+    """Each disk must have its own rolling history."""
+
+    df = pd.DataFrame([
+        {
+            "timestamp": timestamp,
+            "entity_id": "test-server",
+            "source_type": "server",
+            "metric_name": "disk_usage",
+            "metric_value": value,
+            "unit": "percent",
+            "hostname": "test-host",
+            "tags": {"mountpoint": mountpoint}
+        }
+        for timestamp, c_value, d_value in [
+            ("2026-12-27 10:00:00+00:00", 80, 50),
+            ("2026-12-27 10:00:05+00:00", 90, 60),
+            ("2026-12-27 10:00:10+00:00", 100, 70)
+        ]
+        for mountpoint, value in [
+            ("C:\\", c_value),
+            ("D:\\", d_value)
+        ]
+    ])
+
+    features = create_telemetry_features(
+        df,
+        window=2
+    )
+
+    assert features[r"disk_usage[C:\]_rolling_mean"].tolist() == [
+        80.0, 85.0, 95.0
+    ]
+
+    assert features[r"disk_usage[D:\]_rolling_mean"].tolist() == [
+        50.0, 55.0, 65.0
+    ]
+
+
+def test_disk_without_mountpoint_uses_unknown_feature():
+    """Disk observations without mountpoint metadata remain available."""
+
+    df = pd.DataFrame([
+        {
+            "timestamp": "2026-12-27 10:00:00+00:00",
+            "entity_id": "test-server",
+            "source_type": "server",
+            "metric_name": "disk_usage",
+            "metric_value": 80.0,
+            "unit": "percent",
+            "hostname": "test-host",
+            "tags": {}
+        }
+    ])
+
+    features = create_telemetry_features(df)
+
+    assert features.loc[0, "disk_usage[unknown]"] == 80.0
